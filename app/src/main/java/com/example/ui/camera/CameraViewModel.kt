@@ -12,6 +12,8 @@ import com.example.LuminaCamApp
 import com.example.ai.CompositionAnalyzer
 import com.example.ai.OpenAiCompatibleAdvisorProvider
 import com.example.camera.ImagePostProcessor
+import com.example.camera.MotionPhotoMuxer
+import com.example.camera.ProcessedCaptureResult
 import com.example.data.model.AiConfig
 import com.example.data.model.AiConnectionState
 import com.example.data.model.AiFramingStage
@@ -61,6 +63,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
@@ -82,6 +85,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var reticleClearJob: Job? = null
     private var aiFramingJob: Job? = null
     private var lastAiCallMs: Long = 0L
+
+    private class LiveCaptureSession(
+        val videoFile: File,
+        var stillResult: ProcessedCaptureResult? = null,
+        var videoDone: Boolean = false,
+        var videoOk: Boolean = false,
+        var videoError: String? = null
+    )
+
+    private var pendingLiveSession: LiveCaptureSession? = null
 
     private val actionSound: MediaActionSound? = runCatching {
         MediaActionSound().apply {
@@ -964,11 +977,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleLivePhoto() {
         val next = !_uiState.value.settings.enableLivePhoto
         viewModelScope.launch { settingsRepo.updateLivePhoto(next) }
-        showBanner(if (next) "Live Photo: BẬT (quay kèm 3 giây)" else "Live Photo: TẮT")
+        showBanner(if (next) "Motion Photo: BẬT (ảnh kèm video nhúng)" else "Motion Photo: TẮT")
     }
 
     fun setLivePhotoEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.updateLivePhoto(enabled) }
+    }
+
+    fun beginLivePhotoSession(videoFile: File) {
+        pendingLiveSession = LiveCaptureSession(videoFile = videoFile)
     }
 
     fun startLivePhotoCountdown(onTimeUp: () -> Unit) {
@@ -985,7 +1002,65 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun onLivePhotoFinalized(error: String? = null) {
         livePhotoJob?.cancel()
         _uiState.update { it.copy(isRecordingLivePhoto = false, livePhotoSecondsRemaining = 0) }
-        if (error != null) showBanner(error) else refreshGallery()
+        val session = pendingLiveSession
+        if (session != null) {
+            session.videoDone = true
+            session.videoOk = (error == null)
+            session.videoError = error
+            tryFinalizeLiveSession()
+        } else if (error != null) {
+            showBanner(error)
+        } else {
+            refreshGallery()
+        }
+    }
+
+    private fun tryFinalizeLiveSession() {
+        val session = pendingLiveSession ?: return
+        val still = session.stillResult ?: return
+        if (!session.videoDone) return
+
+        pendingLiveSession = null
+        viewModelScope.launch {
+            val stillFile = still.tempJpegFile
+            try {
+                if (stillFile == null || !stillFile.exists()) {
+                    showBanner(still.error ?: "Lỗi xử lý ảnh Motion Photo")
+                    return@launch
+                }
+
+                if (session.videoOk && session.videoFile.exists() && session.videoFile.length() > 0L) {
+                    val muxResult = MotionPhotoMuxer.muxToMediaStore(
+                        context = app,
+                        stillJpegFile = stillFile,
+                        videoFile = session.videoFile,
+                        displayName = still.displayName,
+                        width = still.width,
+                        height = still.height,
+                        presentationTimestampUs = 0L
+                    )
+                    muxResult.fold(
+                        onSuccess = {
+                            refreshGallery()
+                            showBanner("Đã lưu Motion Photo (.MP.jpg)")
+                        },
+                        onFailure = { e ->
+                            mediaRepo.saveJpegFileToPictures(stillFile, still.displayName)
+                            refreshGallery()
+                            showBanner("Lỗi gộp Motion Photo — đã lưu ảnh tĩnh: ${e.localizedMessage}")
+                        }
+                    )
+                } else {
+                    mediaRepo.saveJpegFileToPictures(stillFile, still.displayName)
+                    refreshGallery()
+                    showBanner(session.videoError ?: "Không quay được clip — đã lưu ảnh tĩnh")
+                }
+            } finally {
+                runCatching { stillFile?.delete() }
+                runCatching { session.videoFile.delete() }
+                _uiState.update { it.copy(isCapturing = false, isStackingHdr = false) }
+            }
+        }
     }
 
     fun triggerTimerOrAction(executeAction: () -> Unit) {
@@ -1020,11 +1095,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun processBurstFrames(frames: List<ByteArray>) {
+    fun processBurstFrames(frames: List<ByteArray>, saveForMotionPhoto: Boolean = false) {
         val state = _uiState.value
         val preset = FilterPresets.findById(state.activeFilterId)
         val profile = GCamPresets.findById(state.settings.activeProfileId, state.customProfiles, state.builtInProfiles)
         val shouldMirror = state.isFrontCamera && state.settings.mirrorSelfie
+        val hasLiveSession = saveForMotionPhoto && pendingLiveSession != null
 
         viewModelScope.launch {
             val result = ImagePostProcessor.processAndSave(
@@ -1051,14 +1127,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 simulatedAperture = state.settings.simulatedAperture,
                 bokehShape = state.settings.bokehShape,
                 portraitFocusX = state.portraitFocusX,
-                portraitFocusY = state.portraitFocusY
+                portraitFocusY = state.portraitFocusY,
+                saveToTempFileOnly = hasLiveSession
             )
-            _uiState.update { it.copy(isCapturing = false, isStackingHdr = false) }
-            if (result.error != null) showBanner(result.error) else refreshGallery()
+            val session = pendingLiveSession
+            if (hasLiveSession && session != null) {
+                session.stillResult = result
+                tryFinalizeLiveSession()
+            } else {
+                _uiState.update { it.copy(isCapturing = false, isStackingHdr = false) }
+                if (result.error != null) showBanner(result.error) else refreshGallery()
+            }
         }
     }
 
     fun onCaptureFinished(error: String? = null) {
+        val session = pendingLiveSession
+        if (session != null && error != null) {
+            session.stillResult = ProcessedCaptureResult(null, "", error = error)
+            tryFinalizeLiveSession()
+            return
+        }
         _uiState.update { it.copy(isCapturing = false, isStackingHdr = false) }
         if (error != null) showBanner(error) else refreshGallery()
     }
@@ -1108,6 +1197,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     suspend fun loadExif(item: MediaItem) = mediaRepo.readExifMetadata(item)
+    suspend fun extractMotionPhotoToCache(item: MediaItem) = mediaRepo.extractMotionPhotoToCache(item)
+    fun exportMotionPhotoVideo(item: MediaItem) {
+        viewModelScope.launch {
+            mediaRepo.exportMotionPhotoVideo(item).fold(
+                onSuccess = {
+                    refreshGallery()
+                    showBanner("Đã xuất video MP4 vào Movies/LuminaCam")
+                },
+                onFailure = { e -> showBanner("Lỗi xuất MP4: ${e.localizedMessage}") }
+            )
+        }
+    }
     fun deleteMedia(item: MediaItem) = mediaRepo.deleteItem(item)
     fun buildShareIntent(item: MediaItem) = mediaRepo.buildShareIntent(item)
     fun buildOpenVideoIntent(item: MediaItem) = mediaRepo.buildOpenVideoIntent(item)
@@ -1120,6 +1221,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         bannerJob?.cancel()
         reticleClearJob?.cancel()
         aiFramingJob?.cancel()
+        pendingLiveSession?.let { runCatching { it.videoFile.delete() } }
+        pendingLiveSession = null
         runCatching { actionSound?.release() }
     }
 }

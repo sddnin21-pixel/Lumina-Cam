@@ -259,7 +259,8 @@ data class MediaItem(
     val width: Int = 0,
     val height: Int = 0,
     val isVideo: Boolean = false,
-    val hasRefocusData: Boolean = false
+    val hasRefocusData: Boolean = false,
+    val isMotionPhoto: Boolean = false
 )
 
 data class ExifMetadata(

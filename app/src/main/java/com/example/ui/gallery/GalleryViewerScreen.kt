@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MotionPhotosOn
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Share
@@ -117,6 +119,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -256,7 +259,8 @@ fun GalleryViewerScreen(
                             )
                         }
                         items(groupItems, key = { it.second.id }) { (globalIdx, media) ->
-                            val isLive = media.isVideo && media.displayName.startsWith("LUMINA_LIVE_")
+                            val isLegacyLive = media.isVideo && media.displayName.startsWith("LUMINA_LIVE_")
+                            val isMotion = media.isMotionPhoto
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
@@ -270,7 +274,7 @@ fun GalleryViewerScreen(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                if (media.isVideo) {
+                                if (media.isVideo || isMotion) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = Color.Black.copy(alpha = 0.65f),
@@ -281,12 +285,12 @@ fun GalleryViewerScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
-                                                if (isLive) Icons.Outlined.MotionPhotosOn else Icons.Filled.PlayArrow,
+                                                if (isMotion || isLegacyLive) Icons.Outlined.MotionPhotosOn else Icons.Filled.PlayArrow,
                                                 contentDescription = null,
-                                                tint = if (isLive) CinemaAmber else Color.White,
+                                                tint = if (isMotion || isLegacyLive) CinemaAmber else Color.White,
                                                 modifier = Modifier.size(11.dp)
                                             )
-                                            if (isLive) {
+                                            if (isMotion || isLegacyLive) {
                                                 Spacer(Modifier.width(2.dp))
                                                 Text("LIVE", color = CinemaAmber, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -348,13 +352,17 @@ fun GalleryViewerScreen(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = items[page]
-            if (item.isVideo) {
-                InAppVideoPlayerPage(
+            when {
+                item.isVideo -> InAppVideoPlayerPage(
                     item = item,
                     isActivePage = page == pagerState.currentPage
                 )
-            } else {
-                ZoomableImagePage(item = item)
+                item.isMotionPhoto -> MotionPhotoPage(
+                    item = item,
+                    isActivePage = page == pagerState.currentPage,
+                    onExtractVideo = { viewModel.extractMotionPhotoToCache(item) }
+                )
+                else -> ZoomableImagePage(item = item)
             }
         }
 
@@ -393,6 +401,7 @@ fun GalleryViewerScreen(
                 border = BorderStroke(0.5.dp, GlassBorder)
             ) {
                 val badge = when {
+                    activeItem.isMotionPhoto -> "LIVE · "
                     activeItem.isVideo && activeItem.displayName.startsWith("LUMINA_LIVE_") -> "LIVE · "
                     activeItem.isVideo -> "VIDEO · "
                     else -> ""
@@ -496,6 +505,11 @@ fun GalleryViewerScreen(
             ) {
                 if (!activeItem.isVideo) {
                     ToolbarIcon(Icons.Outlined.Palette, "SOOC", TextPrimary) { showSoocSheet = true }
+                    if (activeItem.isMotionPhoto) {
+                        ToolbarIcon(Icons.Outlined.Movie, "Xuất MP4 (TikTok)", CinemaAmber, tag = "gallery_export_mp4_button") {
+                            viewModel.exportMotionPhotoVideo(activeItem)
+                        }
+                    }
                     if (activeItem.hasRefocusData) {
                         ToolbarIcon(Icons.Outlined.BlurOn, "Refocus", CinemaAmber) {
                             scope.launch {
@@ -777,6 +791,158 @@ private fun InAppVideoPlayerPage(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MotionPhotoPage(
+    item: MediaItem,
+    isActivePage: Boolean,
+    onExtractVideo: suspend () -> File?
+) {
+    val scope = rememberCoroutineScope()
+    var cachedVideoFile by remember(item.id) { mutableStateOf<File?>(null) }
+    var isPlayingLive by remember(item.id) { mutableStateOf(false) }
+    var isExtracting by remember(item.id) { mutableStateOf(false) }
+    var liveError by remember(item.id) { mutableStateOf<String?>(null) }
+    var videoViewRef by remember(item.id) { mutableStateOf<VideoView?>(null) }
+
+    fun toggleLivePlayback() {
+        if (isPlayingLive) {
+            runCatching { videoViewRef?.stopPlayback() }
+            isPlayingLive = false
+            return
+        }
+        val existing = cachedVideoFile
+        if (existing != null && existing.exists() && existing.length() > 0L) {
+            liveError = null
+            isPlayingLive = true
+            return
+        }
+        if (isExtracting) return
+        scope.launch {
+            isExtracting = true
+            liveError = null
+            val extracted = onExtractVideo()
+            isExtracting = false
+            if (extracted != null && extracted.exists() && extracted.length() > 0L) {
+                cachedVideoFile = extracted
+                isPlayingLive = true
+            } else {
+                liveError = "Không đọc được video nhúng"
+            }
+        }
+    }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage && isPlayingLive) {
+            runCatching { videoViewRef?.stopPlayback() }
+            isPlayingLive = false
+        }
+    }
+
+    DisposableEffect(item.id) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+            videoViewRef = null
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PureBlack)
+            .pointerInput(item.id) {
+                detectTapGestures(
+                    onLongPress = { toggleLivePlayback() }
+                )
+            }
+    ) {
+        val activeFile = cachedVideoFile
+        if (isPlayingLive && activeFile != null) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        setVideoPath(activeFile.absolutePath)
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = false
+                            start()
+                        }
+                        setOnCompletionListener {
+                            isPlayingLive = false
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            isPlayingLive = false
+                            liveError = "Lỗi phát clip Live"
+                            true
+                        }
+                        videoViewRef = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            ZoomableImagePage(item = item)
+        }
+
+        // Interactive LIVE toggle pill (minimum 48.dp touch target)
+        Surface(
+            color = if (isPlayingLive) CinemaAmber else GlassSurface,
+            shape = RoundedCornerShape(99.dp),
+            border = BorderStroke(0.8.dp, if (isPlayingLive) CinemaAmber else CinemaAmber.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 16.dp, top = 70.dp)
+                .heightIn(min = 48.dp)
+                .clickable { toggleLivePlayback() }
+                .testTag("motion_photo_live_toggle")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                if (isExtracting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = if (isPlayingLive) PureBlack else CinemaAmber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.MotionPhotosOn,
+                        contentDescription = if (isPlayingLive) "Dừng Live Photo" else "Phát Live Photo",
+                        tint = if (isPlayingLive) PureBlack else CinemaAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (isPlayingLive) "ĐANG PHÁT" else "LIVE · Nhấn giữ",
+                    color = if (isPlayingLive) PureBlack else TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (liveError != null) {
+            Surface(
+                color = CarbonMatte.copy(alpha = 0.9f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 92.dp)
+            ) {
+                Text(
+                    text = liveError.orEmpty(),
+                    color = CinemaRed,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
             }
         }
     }

@@ -32,6 +32,7 @@ import com.example.gl.OffscreenImageRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,7 +42,10 @@ import kotlin.math.roundToInt
 data class ProcessedCaptureResult(
     val uri: Uri?,
     val displayName: String,
-    val error: String? = null
+    val error: String? = null,
+    val tempJpegFile: File? = null,
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 /**
@@ -79,7 +83,8 @@ object ImagePostProcessor {
         simulatedAperture: Float = 2.8f,
         bokehShape: BokehShape = BokehShape.CIRCULAR,
         portraitFocusX: Float = 0.5f,
-        portraitFocusY: Float = 0.45f
+        portraitFocusY: Float = 0.45f,
+        saveToTempFileOnly: Boolean = false
     ): ProcessedCaptureResult = withContext(Dispatchers.IO) {
         if (frames.isEmpty()) {
             return@withContext ProcessedCaptureResult(null, "", "Không có dữ liệu ảnh")
@@ -191,6 +196,38 @@ object ImagePostProcessor {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val displayName = "LUMINA_$timestamp.jpg"
 
+            val noteTag = buildString {
+                append("Profile: ")
+                append(profileName)
+                if (lut != null) {
+                    append(" | LUT: ")
+                    append(lut.name)
+                }
+                if (applyPortraitBokeh) {
+                    append(String.format(Locale.US, " | f/%.1f", simulatedAperture))
+                }
+                if (frames.size > 1) {
+                    append(" | HDR+ ")
+                    append(frames.size)
+                    append("f")
+                }
+            }
+
+            if (saveToTempFileOnly) {
+                val tempFile = File(context.cacheDir, "motion_still_$timestamp.jpg")
+                tempFile.outputStream().use { stream ->
+                    outputBitmap.compress(Bitmap.CompressFormat.JPEG, 96, stream)
+                }
+                copyExifAttributesToFile(tempFile, sourceExif, outputBitmap.width, outputBitmap.height, noteTag)
+                return@withContext ProcessedCaptureResult(
+                    uri = null,
+                    displayName = MotionPhotoMuxer.ensureMotionPhotoFileName(displayName),
+                    tempJpegFile = tempFile,
+                    width = outputBitmap.width,
+                    height = outputBitmap.height
+                )
+            }
+
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -219,22 +256,6 @@ object ImagePostProcessor {
                 outputBitmap.compress(Bitmap.CompressFormat.JPEG, 96, stream)
             } ?: return@withContext ProcessedCaptureResult(null, displayName, "Không thể ghi dữ liệu ảnh")
 
-            val noteTag = buildString {
-                append("Profile: ")
-                append(profileName)
-                if (lut != null) {
-                    append(" | LUT: ")
-                    append(lut.name)
-                }
-                if (applyPortraitBokeh) {
-                    append(String.format(Locale.US, " | f/%.1f", simulatedAperture))
-                }
-                if (frames.size > 1) {
-                    append(" | HDR+ ")
-                    append(frames.size)
-                    append("f")
-                }
-            }
             copyExifAttributes(context, uri, sourceExif, outputBitmap.width, outputBitmap.height, noteTag)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -260,7 +281,12 @@ object ImagePostProcessor {
                 )
             }
 
-            ProcessedCaptureResult(uri = uri, displayName = displayName)
+            ProcessedCaptureResult(
+                uri = uri,
+                displayName = displayName,
+                width = outputBitmap.width,
+                height = outputBitmap.height
+            )
         } catch (e: Exception) {
             ProcessedCaptureResult(null, "", e.localizedMessage ?: "Lỗi xử lý ảnh")
         } finally {
@@ -427,6 +453,39 @@ object ImagePostProcessor {
                 destExif.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, height.toString())
                 destExif.saveAttributes()
             }
+        }
+    }
+
+    private fun copyExifAttributesToFile(
+        destFile: File,
+        sourceExif: ExifInterface?,
+        width: Int,
+        height: Int,
+        userComment: String
+    ) {
+        runCatching {
+            val destExif = ExifInterface(destFile.absolutePath)
+            if (sourceExif != null) {
+                val tags = listOf(
+                    ExifInterface.TAG_MAKE,
+                    ExifInterface.TAG_MODEL,
+                    ExifInterface.TAG_F_NUMBER,
+                    ExifInterface.TAG_FOCAL_LENGTH,
+                    ExifInterface.TAG_EXPOSURE_TIME,
+                    ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+                    ExifInterface.TAG_DATETIME_ORIGINAL,
+                    ExifInterface.TAG_WHITE_BALANCE
+                )
+                tags.forEach { tag ->
+                    val v = sourceExif.getAttribute(tag)
+                    if (v != null) destExif.setAttribute(tag, v)
+                }
+            }
+            destExif.setAttribute(ExifInterface.TAG_USER_COMMENT, userComment)
+            destExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            destExif.setAttribute(ExifInterface.TAG_IMAGE_WIDTH, width.toString())
+            destExif.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, height.toString())
+            destExif.saveAttributes()
         }
     }
 }

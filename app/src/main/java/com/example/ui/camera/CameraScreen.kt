@@ -336,16 +336,18 @@ fun CameraScreen(
                 else -> 1
             }
             viewModel.triggerShutterEffects(isMultiFrame = burstCount > 1)
+            var liveSessionActive = false
             if (shouldRecordLive) {
                 val hasAudioPerm = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-                val liveFileName = "LUMINA_LIVE_$ts.mp4"
+                val tempLiveFile = java.io.File(context.cacheDir, "motion_live_$ts.mp4")
+                viewModel.beginLivePhotoSession(tempLiveFile)
                 val startedLive = cameraManager.startLivePhotoClip(
                     withAudio = hasAudioPerm && state.isMicEnabled,
-                    fileName = liveFileName
+                    outputFile = tempLiveFile
                 ) { event ->
                     when (event) {
                         is VideoRecordEvent.Start -> {
@@ -362,14 +364,19 @@ fun CameraScreen(
                         }
                     }
                 }
-                if (!startedLive) {
-                    viewModel.showBanner("Không thể quay kèm Live Photo trên thiết bị này")
+                if (startedLive) {
+                    liveSessionActive = true
+                } else {
+                    viewModel.onLivePhotoFinalized("Không thể quay kèm Live Photo — chỉ lưu ảnh tĩnh")
                 }
             }
             cameraManager.captureBurstFrames(
                 frameCount = burstCount,
-                onComplete = { frames -> viewModel.processBurstFrames(frames) },
-                onError = { err -> viewModel.onCaptureFinished(err) }
+                onComplete = { frames -> viewModel.processBurstFrames(frames, saveForMotionPhoto = liveSessionActive) },
+                onError = { err ->
+                    if (liveSessionActive) cameraManager.stopLivePhotoRecording()
+                    viewModel.onCaptureFinished(err)
+                }
             )
         }
     }

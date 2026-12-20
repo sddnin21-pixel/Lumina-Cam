@@ -242,8 +242,8 @@ fun SettingsScreen(
                 )
                 DividerLine()
                 SettingsToggleRow(
-                    title = "Live Photo (Clip 3 giây)",
-                    subtitle = "Quay kèm clip MP4 ngắn khi chụp chế độ Ảnh",
+                    title = "Motion Photo (Live Photo)",
+                    subtitle = "Nhúng video ngắn vào ảnh JPEG chuẩn _MP.jpg (có nút xuất MP4 trong Thư viện)",
                     checked = state.settings.enableLivePhoto,
                     onCheckedChange = onToggleLivePhoto
                 )

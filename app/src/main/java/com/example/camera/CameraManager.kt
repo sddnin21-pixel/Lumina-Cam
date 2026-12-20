@@ -34,6 +34,7 @@ import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -53,6 +54,7 @@ import com.example.data.model.SlateMetadata
 import com.example.data.model.VideoQualityOption
 import com.example.data.repository.MediaStoreRepository
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.File
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -726,27 +728,19 @@ class CameraManager(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun startLivePhotoClip(
         withAudio: Boolean,
-        fileName: String,
+        outputFile: File,
         onEvent: (VideoRecordEvent) -> Unit
     ): Boolean {
         val vc = videoCapture ?: return false
         if (activeLivePhotoRecording != null) return false
 
-        val contentValues = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, MediaStoreRepository.ALBUM_MOVIES)
-            }
-        }
+        outputFile.parentFile?.mkdirs()
+        if (outputFile.exists()) outputFile.delete()
 
-        val mediaStoreOptions = MediaStoreOutputOptions.Builder(
-            context.contentResolver,
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(contentValues).build()
+        val fileOutputOptions = FileOutputOptions.Builder(outputFile).build()
 
         return try {
-            var pending = vc.output.prepareRecording(context, mediaStoreOptions)
+            var pending = vc.output.prepareRecording(context, fileOutputOptions)
             if (withAudio) pending = pending.withAudioEnabled()
             activeLivePhotoRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
                 if (event is VideoRecordEvent.Finalize) {
@@ -757,6 +751,7 @@ class CameraManager(private val context: Context) {
             true
         } catch (_: Exception) {
             activeLivePhotoRecording = null
+            runCatching { outputFile.delete() }
             false
         }
     }

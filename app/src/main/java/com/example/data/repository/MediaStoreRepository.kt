@@ -16,6 +16,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
+import com.example.camera.MotionPhotoMuxer
 import com.example.data.model.BokehShape
 import com.example.data.model.ExifMetadata
 import com.example.data.model.MediaItem
@@ -95,6 +96,9 @@ class MediaStoreRepository(private val context: Context) {
                     val id = cursor.getLong(idCol)
                     val displayName = cursor.getString(nameCol) ?: "IMG_$id.jpg"
                     val uri = ContentUris.withAppendedId(collection, id)
+                    val sizeBytes = cursor.getLong(sizeCol)
+                    val isMotion = displayName.endsWith("MP.jpg", ignoreCase = true) &&
+                        MotionPhotoMuxer.readEmbeddedVideoLength(context, uri, sizeBytes) > 0L
                     result.add(
                         MediaItem(
                             id = id,
@@ -102,11 +106,12 @@ class MediaStoreRepository(private val context: Context) {
                             displayName = displayName,
                             mimeType = cursor.getString(mimeCol) ?: "image/jpeg",
                             dateAddedSec = cursor.getLong(dateCol),
-                            sizeBytes = cursor.getLong(sizeCol),
+                            sizeBytes = sizeBytes,
                             width = cursor.getInt(wCol),
                             height = cursor.getInt(hCol),
                             isVideo = false,
-                            hasRefocusData = hasRefocusSidecar(displayName)
+                            hasRefocusData = hasRefocusSidecar(displayName),
+                            isMotionPhoto = isMotion
                         )
                     )
                 }
@@ -442,7 +447,7 @@ class MediaStoreRepository(private val context: Context) {
                 ExifMetadata(
                     resolution = if (w > 0 && h > 0) "$w × $h" else resStr,
                     fileSize = sizeStr,
-                    format = formatStr,
+                    format = if (item.isMotionPhoto) "MOTION JPG" else formatStr,
                     focalLength = if (!focal.isNaN() && focal > 0) {
                         String.format(Locale.US, "%.1f mm", focal)
                     } else "—",
@@ -456,7 +461,7 @@ class MediaStoreRepository(private val context: Context) {
                     dateTime = dt,
                     device = "$make $model".trim(),
                     profileOrLut = comment?.takeIf { it.isNotBlank() } ?: "—",
-                    slateOrCodec = "JPEG 96%"
+                    slateOrCodec = if (item.isMotionPhoto) "Motion Photo 1.0 (MP4 nhúng)" else "JPEG 96%"
                 )
             }
         }.getOrNull() ?: ExifMetadata(
@@ -501,6 +506,132 @@ class MediaStoreRepository(private val context: Context) {
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(item.uri, item.mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /**
+     * Extracts a Motion Photo's embedded MP4 into app cache for smooth inline playback.
+     */
+    suspend fun extractMotionPhotoToCache(item: MediaItem): File? = withContext(Dispatchers.IO) {
+        if (!item.isMotionPhoto) return@withContext null
+        val cacheDir = File(context.cacheDir, "motion_preview").apply { mkdirs() }
+        val target = File(cacheDir, "preview_${item.id}.mp4")
+        if (target.exists() && target.length() > 0L) return@withContext target
+        val ok = MotionPhotoMuxer.extractVideoToCache(
+            context = context,
+            uri = item.uri,
+            knownFileSize = item.sizeBytes,
+            destFile = target
+        )
+        if (ok) target else {
+            runCatching { target.delete() }
+            null
+        }
+    }
+
+    /**
+     * Saves a still JPEG temp file to `Pictures/LuminaCam` as a fallback when Motion Photo video fails.
+     */
+    suspend fun saveJpegFileToPictures(jpegFile: File, displayName: String): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safeName = displayName.replace(Regex("_?MP(?=\\.jpg$)", RegexOption.IGNORE_CASE), "")
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, ALBUM_PICTURES)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                        "LuminaCam"
+                    ).apply { mkdirs() }
+                    @Suppress("DEPRECATION")
+                    put(MediaStore.Images.Media.DATA, File(dir, safeName).absolutePath)
+                }
+            }
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val destUri = context.contentResolver.insert(collection, values)
+                ?: error("Không tạo được ảnh tĩnh dự phòng")
+            try {
+                jpegFile.inputStream().use { input ->
+                    context.contentResolver.openOutputStream(destUri)?.use { out ->
+                        input.copyTo(out)
+                    } ?: error("Không mở được luồng ghi ảnh")
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.update(
+                        destUri,
+                        ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                        null,
+                        null
+                    )
+                }
+                destUri
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(destUri, null, null) }
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Exports a Motion Photo's embedded MP4 into `Movies/LuminaCam` for platforms like TikTok
+     * that do not natively parse Android XMP Motion Photo containers.
+     */
+    suspend fun exportMotionPhotoVideo(item: MediaItem): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cachedVideo = extractMotionPhotoToCache(item)
+                ?: error("Không tìm thấy luồng video trong ảnh Motion Photo")
+            val baseName = item.displayName.substringBeforeLast('.')
+            val exportName = "${baseName}_EXPORT.mp4"
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, exportName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, ALBUM_MOVIES)
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                        "LuminaCam"
+                    ).apply { mkdirs() }
+                    @Suppress("DEPRECATION")
+                    put(MediaStore.Video.Media.DATA, File(dir, exportName).absolutePath)
+                }
+            }
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
+            val destUri = context.contentResolver.insert(collection, values)
+                ?: error("Không tạo được tệp MP4 xuất ra")
+            try {
+                cachedVideo.inputStream().use { input ->
+                    context.contentResolver.openOutputStream(destUri)?.use { output ->
+                        input.copyTo(output)
+                    } ?: error("Không mở được luồng ghi MP4")
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.update(
+                        destUri,
+                        ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) },
+                        null,
+                        null
+                    )
+                }
+                destUri
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(destUri, null, null) }
+                throw e
+            }
         }
     }
 
