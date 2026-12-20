@@ -9,6 +9,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.opengl.Matrix
+import androidx.core.graphics.createBitmap
 import com.example.data.model.LibPatcherParams
 import com.example.data.model.LutData3D
 import java.nio.ByteBuffer
@@ -158,7 +159,7 @@ object OffscreenImageRenderer {
             GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuf)
             pixelBuf.rewind()
 
-            val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val result = createBitmap(w, h)
             result.copyPixelsFromBuffer(pixelBuf)
             result
         } catch (_: Exception) {

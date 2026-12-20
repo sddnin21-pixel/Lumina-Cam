@@ -3,6 +3,8 @@ package com.example.camera
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,7 +51,7 @@ object MultiFrameProcessor {
                         accumB = IntArray(total)
                         rowBuf = IntArray(targetW)
                     } else if (bmp.width != targetW || bmp.height != targetH) {
-                        val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                        val scaled = bmp.scale(targetW, targetH)
                         accumulateBitmap(scaled, targetW, targetH, accumR, accumG!!, accumB!!, rowBuf!!)
                         if (scaled !== bmp) scaled.recycle()
                         stackedCount++
@@ -66,7 +68,7 @@ object MultiFrameProcessor {
                 return@withContext null
             }
 
-            val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            val output = createBitmap(targetW, targetH)
             val line = IntArray(targetW)
             val liftBoost = shadowLift.coerceIn(0f, 1f) * 0.25f
             val rolloff = highlightRolloff.coerceIn(0f, 1f) * 0.22f

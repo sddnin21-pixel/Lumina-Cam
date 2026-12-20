@@ -60,6 +60,7 @@ class CameraSettingsRepository(private val context: Context) {
         val FRAME_GUIDE_OPACITY = floatPreferencesKey("frame_guide_opacity")
         val ANAMORPHIC_FACTOR = stringPreferencesKey("anamorphic_factor")
         val SHUTTER_DISPLAY_MODE = stringPreferencesKey("shutter_display_mode")
+        val ENABLE_LIVE_PHOTO = booleanPreferencesKey("enable_live_photo")
     }
 
     val settingsFlow: Flow<CameraSettings> = context.luminaSettingsDataStore.data
@@ -114,7 +115,8 @@ class CameraSettingsRepository(private val context: Context) {
                 }.getOrDefault(AnamorphicFactor.X1_0),
                 shutterDisplayMode = runCatching {
                     ShutterDisplayMode.valueOf(prefs[Keys.SHUTTER_DISPLAY_MODE] ?: ShutterDisplayMode.ANGLE.name)
-                }.getOrDefault(ShutterDisplayMode.ANGLE)
+                }.getOrDefault(ShutterDisplayMode.ANGLE),
+                enableLivePhoto = prefs[Keys.ENABLE_LIVE_PHOTO] ?: false
             )
         }
 
@@ -197,6 +199,9 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun updateShutterDisplayMode(mode: ShutterDisplayMode) =
         edit { it[Keys.SHUTTER_DISPLAY_MODE] = mode.name }
+
+    suspend fun updateLivePhoto(enabled: Boolean) =
+        edit { it[Keys.ENABLE_LIVE_PHOTO] = enabled }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.luminaSettingsDataStore.edit(block)

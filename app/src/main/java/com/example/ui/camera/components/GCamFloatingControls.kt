@@ -15,9 +15,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.HdrMode
 import com.example.data.model.WhiteBalancePreset
 import com.example.ui.theme.CinemaAmber
@@ -45,7 +47,7 @@ fun GCamFloatingControls(
         modifier = modifier
     ) {
         FloatingTogglePill(
-            label = hdrMode.label,
+            label = if (hdrMode == HdrMode.HDR_PLUS) stringResource(R.string.gcam_hdr_label) else hdrMode.label,
             sublabel = "${hdrMode.frameCount}F",
             active = hdrMode != HdrMode.ZSL,
             accent = CinemaAmber,

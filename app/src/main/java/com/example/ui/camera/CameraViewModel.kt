@@ -58,6 +58,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private var timerJob: Job? = null
     private var recordingTimerJob: Job? = null
+    private var livePhotoJob: Job? = null
     private var bannerJob: Job? = null
     private var reticleClearJob: Job? = null
 
@@ -122,7 +123,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectMode(mode: CameraMode) {
-        if (_uiState.value.isRecording) return
+        if (_uiState.value.isRecording || _uiState.value.isRecordingLivePhoto) return
         _uiState.update {
             it.copy(
                 currentMode = mode,
@@ -181,7 +182,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun switchCamera() {
-        if (_uiState.value.isRecording) return
+        if (_uiState.value.isRecording || _uiState.value.isRecordingLivePhoto) return
         _uiState.update {
             it.copy(
                 isFrontCamera = !it.isFrontCamera,
@@ -470,6 +471,33 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun setRawEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateRaw(enabled) }
 
+    fun toggleLivePhoto() {
+        val next = !_uiState.value.settings.enableLivePhoto
+        viewModelScope.launch { settingsRepo.updateLivePhoto(next) }
+        showBanner(if (next) "Live Photo: BẬT (quay kèm 3 giây)" else "Live Photo: TẮT")
+    }
+
+    fun setLivePhotoEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateLivePhoto(enabled) }
+    }
+
+    fun startLivePhotoCountdown(onTimeUp: () -> Unit) {
+        livePhotoJob?.cancel()
+        livePhotoJob = viewModelScope.launch {
+            for (sec in 3 downTo 1) {
+                _uiState.update { it.copy(isRecordingLivePhoto = true, livePhotoSecondsRemaining = sec) }
+                delay(1000L)
+            }
+            onTimeUp()
+        }
+    }
+
+    fun onLivePhotoFinalized(error: String? = null) {
+        livePhotoJob?.cancel()
+        _uiState.update { it.copy(isRecordingLivePhoto = false, livePhotoSecondsRemaining = 0) }
+        if (error != null) showBanner(error) else refreshGallery()
+    }
+
     fun triggerTimerOrAction(executeAction: () -> Unit) {
         if (timerJob?.isActive == true) {
             timerJob?.cancel()
@@ -589,6 +617,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         timerJob?.cancel()
         recordingTimerJob?.cancel()
+        livePhotoJob?.cancel()
         bannerJob?.cancel()
         reticleClearJob?.cancel()
         runCatching { actionSound?.release() }

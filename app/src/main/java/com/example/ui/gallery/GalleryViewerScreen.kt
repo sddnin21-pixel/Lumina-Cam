@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -245,12 +246,13 @@ fun GalleryViewerScreen(
                         tint = AmberGold
                     )
                 }
+                val shareTitle = stringResource(R.string.share_title)
                 IconButton(
                     onClick = {
                         runCatching {
                             val shareIntent = Intent.createChooser(
                                 viewModel.buildShareIntent(activeItem),
-                                context.getString(R.string.share_title)
+                                shareTitle
                             )
                             context.startActivity(shareIntent)
                         }
@@ -370,6 +372,38 @@ private fun ZoomableMediaPage(
                     translationY = offset.y
                 }
         )
+
+        if (item.isVideo && item.displayName.startsWith("LUMINA_LIVE_")) {
+            Surface(
+                color = GlassSurface,
+                shape = RoundedCornerShape(99.dp),
+                border = BorderStroke(0.8.dp, AmberGold.copy(alpha = 0.75f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 66.dp, start = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MotionPhotosOn,
+                        contentDescription = null,
+                        tint = AmberGold,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.live_photo_badge),
+                        style = TelemetryTextStyle.copy(
+                            color = AmberGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
+        }
 
         if (item.isVideo) {
             Surface(

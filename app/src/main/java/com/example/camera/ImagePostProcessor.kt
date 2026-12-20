@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.toColorInt
 import androidx.exifinterface.media.ExifInterface
 import com.example.data.model.FilterPreset
 import com.example.data.model.FilterPresets
@@ -105,7 +107,7 @@ object ImagePostProcessor {
             // 4. Optional Film ColorMatrix filter
             val needsColorFilter = filterPreset.id != "original" && filterIntensity > 0.01f
             if (needsColorFilter) {
-                val filtered = Bitmap.createBitmap(workingBitmap.width, workingBitmap.height, Bitmap.Config.ARGB_8888)
+                val filtered = createBitmap(workingBitmap.width, workingBitmap.height)
                 val canvas = Canvas(filtered)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                     val values = FilterPresets.buildInterpolatedMatrix(filterPreset, filterIntensity)
@@ -217,10 +219,10 @@ object ImagePostProcessor {
         profileTag: String
     ): Bitmap {
         val isDark = style == WatermarkStyle.MATTE_BLACK
-        val bgColor = if (isDark) Color.parseColor("#121214") else Color.WHITE
-        val titleColor = if (isDark) Color.parseColor("#F7F7F8") else Color.parseColor("#111113")
-        val subColor = if (isDark) Color.parseColor("#9A9AA3") else Color.parseColor("#6E6E77")
-        val dividerColor = if (isDark) Color.parseColor("#2A2A30") else Color.parseColor("#E3E3E8")
+        val bgColor = if (isDark) "#121214".toColorInt() else Color.WHITE
+        val titleColor = if (isDark) "#F7F7F8".toColorInt() else "#111113".toColorInt()
+        val subColor = if (isDark) "#9A9AA3".toColorInt() else "#6E6E77".toColorInt()
+        val dividerColor = if (isDark) "#2A2A30".toColorInt() else "#E3E3E8".toColorInt()
 
         val w = src.width
         val h = src.height
@@ -228,11 +230,7 @@ object ImagePostProcessor {
         val topPad = sidePad
         val bottomPad = max((h * 0.115f).roundToInt(), 120)
 
-        val framed = Bitmap.createBitmap(
-            w + sidePad * 2,
-            h + topPad + bottomPad,
-            Bitmap.Config.ARGB_8888
-        )
+        val framed = createBitmap(w + sidePad * 2, h + topPad + bottomPad)
         val canvas = Canvas(framed)
         canvas.drawColor(bgColor)
         canvas.drawBitmap(src, sidePad.toFloat(), topPad.toFloat(), null)
@@ -288,7 +286,7 @@ object ImagePostProcessor {
 
         // Minimalist Leica-inspired red signature dot next to device title
         val dotRadius = titleSize * 0.24f
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E02020") }
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = "#E02020".toColorInt() }
         canvas.drawCircle(leftX + dotRadius, textCenterY - dotRadius * 1.15f, dotRadius, dotPaint)
         canvas.drawText(model, leftX + dotRadius * 3.1f, textCenterY, titlePaint)
         canvas.drawText(

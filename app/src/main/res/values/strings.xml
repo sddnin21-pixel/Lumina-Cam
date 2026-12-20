@@ -16,6 +16,7 @@
     <string name="cd_filters">Bộ lọc màu</string>
     <string name="cd_switch_camera">Đổi camera trước sau</string>
     <string name="cd_shutter">Nút chụp</string>
+    <string name="cd_live_photo">Bật hoặc tắt Live Photo 3 giây</string>
     <string name="cd_gallery">Mở thư viện ảnh</string>
     <string name="cd_pause_resume">Tạm dừng hoặc tiếp tục quay</string>
     <string name="cd_snapshot">Chụp nhanh khi đang quay</string>
@@ -43,6 +44,9 @@
     <string name="settings_video_fps">Tốc độ khung hình</string>
     <string name="settings_raw">Lưu ảnh RAW (DNG)</string>
     <string name="settings_raw_unsupported">Thiết bị không hỗ trợ cảm biến RAW</string>
+    <string name="settings_live_photo">Live Photo (quay video 3 giây)</string>
+    <string name="settings_live_photo_desc">Ghi kèm clip 3 giây mỗi lần bấm chụp ở chế độ Ảnh</string>
+    <string name="live_photo_badge">LIVE</string>
 
     <!-- Pro controls -->
     <string name="pro_ev">EV</string>
@@ -78,7 +82,7 @@
     <string name="watermark_white">Viền trắng</string>
     <string name="watermark_matte_black">Đen nhám</string>
     <string name="gcam_custom_device">Tên máy tùy chỉnh</string>
-    <string name="gcam_stacking_msg">Đang gộp đa khung HDR+...</string>
+    <string name="gcam_stacking_msg">Đang gộp đa khung HDR+…</string>
 
     <!-- Blackmagic Cinema -->
     <string name="cinema_lut_title">3D LUT (.cube)</string>

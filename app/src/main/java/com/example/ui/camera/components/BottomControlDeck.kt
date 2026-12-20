@@ -59,6 +59,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,6 +79,7 @@ import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.PureBlack
 import com.example.ui.theme.TelemetryTextStyle
 import com.example.ui.theme.TextPrimary
 import java.util.Locale
@@ -128,6 +133,7 @@ fun BottomControlDeck(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
+            .background(PureBlack)
             .padding(bottom = 12.dp)
     ) {
         // Optional Zoom RulerDial
@@ -496,6 +502,7 @@ private fun ShutterButton(
         label = "shutter_inner_corner"
     )
 
+    val shutterCd = stringResource(R.string.cd_shutter)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -503,6 +510,10 @@ private fun ShutterButton(
             .scale(scale)
             .border(width = 3.dp, color = Color.White, shape = CircleShape)
             .clip(CircleShape)
+            .semantics {
+                contentDescription = shutterCd
+                role = Role.Button
+            }
             .pointerInput(isBusy) {
                 detectTapGestures(
                     onPress = {

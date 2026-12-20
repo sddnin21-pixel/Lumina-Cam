@@ -55,7 +55,8 @@ fun QuickSettingsSheet(
     onMirrorSelfieToggle: (Boolean) -> Unit,
     onVideoQualityChange: (VideoQualityOption) -> Unit,
     onVideoFpsChange: (VideoFpsOption) -> Unit,
-    onRawToggle: (Boolean) -> Unit
+    onRawToggle: (Boolean) -> Unit,
+    onLivePhotoToggle: (Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -129,10 +130,24 @@ fun QuickSettingsSheet(
                 ChoiceChipPill(
                     label = if (capabilities.supports4k) "4K UHD" else "4K (N/A)",
                     selected = settings.videoQuality == VideoQualityOption.UHD_4K && capabilities.supports4k,
-                    enabled = capabilities.supports4k,
                     onClick = { onVideoQualityChange(VideoQualityOption.UHD_4K) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    enabled = capabilities.supports4k
                 )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.settings_video_fps),
+                color = TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 ChoiceChipPill(
                     label = VideoFpsOption.FPS_30.label,
                     selected = settings.videoFps == VideoFpsOption.FPS_30,
@@ -142,9 +157,9 @@ fun QuickSettingsSheet(
                 ChoiceChipPill(
                     label = if (capabilities.supports60fps) "60fps" else "60 (N/A)",
                     selected = settings.videoFps == VideoFpsOption.FPS_60 && capabilities.supports60fps,
-                    enabled = capabilities.supports60fps,
                     onClick = { onVideoFpsChange(VideoFpsOption.FPS_60) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    enabled = capabilities.supports60fps
                 )
             }
 
@@ -178,6 +193,12 @@ fun QuickSettingsSheet(
                 onCheckedChange = onMirrorSelfieToggle
             )
             SettingsSwitchRow(
+                title = stringResource(R.string.settings_live_photo),
+                subtitle = stringResource(R.string.settings_live_photo_desc),
+                checked = settings.enableLivePhoto,
+                onCheckedChange = onLivePhotoToggle
+            )
+            SettingsSwitchRow(
                 title = stringResource(R.string.settings_raw),
                 subtitle = if (!capabilities.supportsRaw) stringResource(R.string.settings_raw_unsupported) else null,
                 checked = settings.enableRaw && capabilities.supportsRaw,
@@ -192,9 +213,9 @@ fun QuickSettingsSheet(
 private fun ChoiceChipPill(
     label: String,
     selected: Boolean,
-    enabled: Boolean = true,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Surface(
         color = if (selected) AmberGold.copy(alpha = 0.2f) else GlassSurfaceElevated,

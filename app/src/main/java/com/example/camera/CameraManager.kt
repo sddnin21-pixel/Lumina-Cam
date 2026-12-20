@@ -71,6 +71,7 @@ class CameraManager(private val context: Context) {
     private var imageAnalysis: ImageAnalysis? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
+    private var activeLivePhotoRecording: Recording? = null
     private var previewSurface: Surface? = null
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -171,7 +172,12 @@ class CameraManager(private val context: Context) {
                 fallbackMsg = "Thiết bị không hỗ trợ Night Extension — đang dùng gộp khung HDR+E"
                 resolvedBaseSelector
             }
-            CameraMode.PHOTO -> if (supportsHdr && extMgr != null) {
+            CameraMode.PHOTO -> if (settings.enableLivePhoto) {
+                activeBadge = "LIVE"
+                // Prefer base camera selector when combining Preview + ImageCapture + VideoCapture
+                // because vendor HDR Extensions commonly reject concurrent VideoCapture streams.
+                resolvedBaseSelector
+            } else if (supportsHdr && extMgr != null) {
                 activeBadge = "HDR"
                 extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.HDR)
             } else {
@@ -247,6 +253,22 @@ class CameraManager(private val context: Context) {
             videoCapture = vc
             useCaseGroupBuilder.addUseCase(vc)
             boundVideo = true
+        } else if (mode == CameraMode.PHOTO && settings.enableLivePhoto) {
+            val liveQualitySelector = QualitySelector.fromOrderedList(
+                listOf(Quality.HD, Quality.FHD, Quality.SD),
+                FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
+            )
+            val recorder = Recorder.Builder()
+                .setQualitySelector(liveQualitySelector)
+                .setAspectRatio(targetAspectInt)
+                .build()
+            val vc = VideoCapture.withOutput(recorder).apply {
+                targetRotation = currentTargetRotation
+            }
+            videoCapture = vc
+            useCaseGroupBuilder.addUseCase(capture)
+            useCaseGroupBuilder.addUseCase(vc)
+            boundVideo = true
         } else {
             videoCapture = null
             useCaseGroupBuilder.addUseCase(capture)
@@ -273,7 +295,7 @@ class CameraManager(private val context: Context) {
         provider.unbindAll()
 
         val boundCamera = try {
-            val groupWithSnapshot = if (boundVideo) {
+            val groupWithSnapshot = if (boundVideo && mode == CameraMode.VIDEO) {
                 runCatching {
                     provider.bindToLifecycle(
                         lifecycleOwner,
@@ -294,7 +316,12 @@ class CameraManager(private val context: Context) {
             )
         } catch (_: Exception) {
             activeBadge = null
-            fallbackMsg = fallbackMsg ?: "Đang dùng cấu hình camera tương thích"
+            fallbackMsg = if (mode == CameraMode.PHOTO && settings.enableLivePhoto) {
+                "Thiết bị không hỗ trợ quay Live Photo song song — chỉ chụp ảnh tĩnh"
+            } else {
+                fallbackMsg ?: "Đang dùng cấu hình camera tương thích"
+            }
+            if (mode == CameraMode.PHOTO) videoCapture = null
             runCatching {
                 provider.unbindAll()
                 val simpleGroup = UseCaseGroup.Builder().addUseCase(preview)
@@ -630,6 +657,49 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    fun startLivePhotoClip(
+        withAudio: Boolean,
+        fileName: String,
+        onEvent: (VideoRecordEvent) -> Unit
+    ): Boolean {
+        val vc = videoCapture ?: return false
+        if (activeLivePhotoRecording != null) return false
+
+        val contentValues = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, MediaStoreRepository.ALBUM_MOVIES)
+            }
+        }
+
+        val mediaStoreOptions = MediaStoreOutputOptions.Builder(
+            context.contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        ).setContentValues(contentValues).build()
+
+        return try {
+            var pending = vc.output.prepareRecording(context, mediaStoreOptions)
+            if (withAudio) pending = pending.withAudioEnabled()
+            activeLivePhotoRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                if (event is VideoRecordEvent.Finalize) {
+                    activeLivePhotoRecording = null
+                }
+                onEvent(event)
+            }
+            true
+        } catch (_: Exception) {
+            activeLivePhotoRecording = null
+            false
+        }
+    }
+
+    fun stopLivePhotoRecording() {
+        runCatching { activeLivePhotoRecording?.stop() }
+        activeLivePhotoRecording = null
+    }
+
     fun pauseRecording() {
         runCatching { activeRecording?.pause() }
     }
@@ -644,6 +714,7 @@ class CameraManager(private val context: Context) {
     }
 
     fun release() {
+        runCatching { stopLivePhotoRecording() }
         runCatching { stopRecording() }
         runCatching { imageAnalysis?.clearAnalyzer() }
         runCatching { previewSurface?.release() }

@@ -167,7 +167,8 @@ data class CameraSettings(
     val frameGuide: FrameGuideOption = FrameGuideOption.OFF,
     val frameGuideOpacity: Float = 0.55f,
     val anamorphicFactor: AnamorphicFactor = AnamorphicFactor.X1_0,
-    val shutterDisplayMode: ShutterDisplayMode = ShutterDisplayMode.ANGLE
+    val shutterDisplayMode: ShutterDisplayMode = ShutterDisplayMode.ANGLE,
+    val enableLivePhoto: Boolean = false
 )
 
 data class FocusReticleState(
@@ -226,6 +227,8 @@ data class CameraUiState(
     val recordingDurationSec: Long = 0L,
     val isMicEnabled: Boolean = true,
     val isCapturing: Boolean = false,
+    val isRecordingLivePhoto: Boolean = false,
+    val livePhotoSecondsRemaining: Int = 0,
     val showShutterFlash: Boolean = false,
     val activeExtensionBadge: String? = null,
     val focusReticle: FocusReticleState? = null,

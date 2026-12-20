@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.MotionPhotosOff
+import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
@@ -45,6 +47,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +64,7 @@ import com.example.ui.theme.CarbonMatte
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.PureBlack
 import com.example.ui.theme.RecCrimson
 import com.example.ui.theme.TelemetryTextStyle
 import com.example.ui.theme.TextPrimary
@@ -77,6 +82,8 @@ fun TopControlBar(
     isRecording: Boolean,
     recordingDurationSec: Long,
     isVideoMode: Boolean,
+    isPhotoMode: Boolean,
+    livePhotoEnabled: Boolean,
     isMicEnabled: Boolean,
     iconRotationDeg: Int,
     // Cinema HUD Telemetry params
@@ -90,6 +97,7 @@ fun TopControlBar(
     onCycleFlash: () -> Unit,
     onCycleAspectRatio: () -> Unit,
     onCycleTimer: () -> Unit,
+    onToggleLivePhoto: () -> Unit,
     onToggleMic: () -> Unit,
     onOpenQuickSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -125,6 +133,7 @@ fun TopControlBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(PureBlack)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Surface(
@@ -148,9 +157,12 @@ fun TopControlBar(
                     FlashIcon(flashMode = flashMode, rotation = animatedRotation, enabled = hasFlash)
                 }
 
+                val aspectCd = stringResource(R.string.cd_aspect_ratio)
                 IconButton(
                     onClick = onCycleAspectRatio,
-                    modifier = Modifier.testTag("aspect_ratio_button")
+                    modifier = Modifier
+                        .semantics { contentDescription = "$aspectCd ${aspectRatio.label}" }
+                        .testTag("aspect_ratio_button")
                 ) {
                     Text(
                         text = aspectRatio.label,
@@ -186,6 +198,20 @@ fun TopControlBar(
                                 modifier = Modifier.rotate(animatedRotation)
                             )
                         }
+                    }
+                }
+
+                if (isPhotoMode) {
+                    IconButton(
+                        onClick = onToggleLivePhoto,
+                        modifier = Modifier.testTag("live_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = if (livePhotoEnabled) Icons.Outlined.MotionPhotosOn else Icons.Outlined.MotionPhotosOff,
+                            contentDescription = stringResource(R.string.cd_live_photo),
+                            tint = if (livePhotoEnabled) AmberGold else TextPrimary,
+                            modifier = Modifier.size(21.dp).rotate(animatedRotation)
+                        )
                     }
                 }
 
@@ -270,6 +296,7 @@ private fun CinemaHudTelemetryBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(PureBlack)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Surface(

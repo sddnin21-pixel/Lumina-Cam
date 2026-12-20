@@ -5,6 +5,8 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.os.Handler
+import android.os.Looper
 import com.example.data.model.LibPatcherParams
 import com.example.data.model.LutData3D
 import java.nio.ByteBuffer
@@ -168,7 +170,11 @@ class CameraGLRenderer(
                 requestRenderCallback()
             }
         }
-        surfaceTexture?.let(onSurfaceTextureReady)
+        surfaceTexture?.let { texture ->
+            Handler(Looper.getMainLooper()).post {
+                onSurfaceTextureReady(texture)
+            }
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {

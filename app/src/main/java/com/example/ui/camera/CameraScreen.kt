@@ -14,12 +14,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -52,10 +53,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.camera.AudioLevelMonitor
 import com.example.camera.CameraManager
 import com.example.camera.OrientationAndLevelMonitor
@@ -109,8 +116,10 @@ fun CameraScreen(
     var pendingRecordAfterAudio by remember { mutableStateOf(false) }
 
     val glSurfaceView = remember(context) {
-        CameraGLSurfaceView(context) { surfaceTex ->
-            glSurfaceTexture = surfaceTex
+        CameraGLSurfaceView(context).apply {
+            setOnSurfaceTextureReadyListener { surfaceTex ->
+                glSurfaceTexture = surfaceTex
+            }
         }
     }
 
@@ -167,7 +176,7 @@ fun CameraScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
         val monitor = OrientationAndLevelMonitor(
             context = context,
             onRotationChanged = { surfaceRot, iconDeg ->
@@ -182,9 +191,18 @@ fun CameraScreen(
                 viewModel.updateHorizonLevel(rollDeg, aligned)
             }
         )
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glSurfaceView.onResume()
+                Lifecycle.Event.ON_PAUSE -> glSurfaceView.onPause()
+                else -> Unit
+            }
+        }
         monitor.start()
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         glSurfaceView.onResume()
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             monitor.stop()
             audioMonitor.stop()
             glSurfaceView.onPause()
@@ -193,7 +211,7 @@ fun CameraScreen(
         }
     }
 
-    // Bind CameraX to the OpenGL ES SurfaceTexture whenever mode/lens/ratio/quality/histogram change
+    // Bind CameraX to the OpenGL ES SurfaceTexture whenever mode/lens/ratio/quality/histogram/livePhoto change
     LaunchedEffect(
         isCameraReady,
         glSurfaceTexture,
@@ -201,7 +219,8 @@ fun CameraScreen(
         state.isFrontCamera,
         state.settings.aspectRatio,
         state.settings.videoQuality,
-        state.settings.showHistogram
+        state.settings.showHistogram,
+        state.settings.enableLivePhoto
     ) {
         val surfaceTex = glSurfaceTexture ?: return@LaunchedEffect
         if (!isCameraReady) return@LaunchedEffect
@@ -288,12 +307,45 @@ fun CameraScreen(
                 }
             }
         } else {
+            val shouldRecordLive = state.currentMode == CameraMode.PHOTO &&
+                state.settings.enableLivePhoto &&
+                !state.isRecordingLivePhoto
             val burstCount = when (state.currentMode) {
                 CameraMode.NIGHT -> 5
                 CameraMode.PHOTO -> state.settings.hdrMode.frameCount
                 else -> 1
             }
             viewModel.triggerShutterEffects(isMultiFrame = burstCount > 1)
+            if (shouldRecordLive) {
+                val hasAudioPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+                val liveFileName = "LUMINA_LIVE_$ts.mp4"
+                val startedLive = cameraManager.startLivePhotoClip(
+                    withAudio = hasAudioPerm && state.isMicEnabled,
+                    fileName = liveFileName
+                ) { event ->
+                    when (event) {
+                        is VideoRecordEvent.Start -> {
+                            viewModel.startLivePhotoCountdown {
+                                cameraManager.stopLivePhotoRecording()
+                            }
+                        }
+                        is VideoRecordEvent.Finalize -> {
+                            if (event.hasError()) {
+                                viewModel.onLivePhotoFinalized("Lỗi Live Photo: mã ${event.error}")
+                            } else {
+                                viewModel.onLivePhotoFinalized()
+                            }
+                        }
+                    }
+                }
+                if (!startedLive) {
+                    viewModel.showBanner("Không thể quay kèm Live Photo trên thiết bị này")
+                }
+            }
             cameraManager.captureBurstFrames(
                 frameCount = burstCount,
                 onComplete = { frames -> viewModel.processBurstFrames(frames) },
@@ -325,6 +377,8 @@ fun CameraScreen(
             isRecording = state.isRecording,
             recordingDurationSec = state.recordingDurationSec,
             isVideoMode = state.currentMode == CameraMode.VIDEO,
+            isPhotoMode = state.currentMode == CameraMode.PHOTO,
+            livePhotoEnabled = state.settings.enableLivePhoto,
             isMicEnabled = state.isMicEnabled,
             iconRotationDeg = state.deviceRotationDeg,
             videoFps = state.settings.videoFps,
@@ -337,25 +391,39 @@ fun CameraScreen(
             onCycleFlash = viewModel::cycleFlash,
             onCycleAspectRatio = viewModel::cycleAspectRatio,
             onCycleTimer = viewModel::cycleTimer,
+            onToggleLivePhoto = viewModel::toggleLivePhoto,
             onToggleMic = viewModel::toggleMic,
-            onOpenQuickSettings = { viewModel.toggleQuickSettings(true) }
+            onOpenQuickSettings = { viewModel.toggleQuickSettings(true) },
+            modifier = Modifier.zIndex(10f)
         )
 
-        // Viewfinder with OpenGL ES GPU pipeline + overlays
-        Box(
+        // Viewfinder with OpenGL ES GPU pipeline + overlays strictly bounded so GLSurfaceView
+        // can NEVER overlap TopControlBar or BottomControlDeck.
+        BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .background(PureBlack)
         ) {
-            val aspectRatioModifier = state.settings.aspectRatio.ratioValue?.let { ratio ->
-                Modifier.fillMaxWidth().aspectRatio(ratio)
-            } ?: Modifier.fillMaxSize()
+            val targetRatio = state.settings.aspectRatio.ratioValue
+            val sizeModifier = if (targetRatio != null) {
+                val horizontalMargin = 8.dp
+                val availW = (maxWidth - horizontalMargin).coerceAtLeast(1.dp)
+                val availH = maxHeight.coerceAtLeast(1.dp)
+                val (fittedW, fittedH) = if (availW / availH > targetRatio) {
+                    (availH * targetRatio) to availH
+                } else {
+                    availW to (availW / targetRatio)
+                }
+                Modifier.size(width = fittedW, height = fittedH)
+            } else {
+                Modifier.fillMaxSize()
+            }
 
             Box(
-                modifier = aspectRatioModifier
-                    .padding(horizontal = if (state.settings.aspectRatio.ratioValue != null) 4.dp else 0.dp)
-                    .clip(RoundedCornerShape(if (state.settings.aspectRatio.ratioValue != null) 18.dp else 0.dp))
+                modifier = sizeModifier
+                    .clip(RoundedCornerShape(if (targetRatio != null) 18.dp else 0.dp))
                     .background(PureBlack)
                     .onSizeChanged { viewfinderSize = it }
                     .pointerInput(state.capabilities.minZoom, state.capabilities.maxZoom) {
@@ -456,8 +524,13 @@ fun CameraScreen(
                     )
                 }
 
-                // Stacking HDR+ indicator / Status banner
-                val bannerText = if (state.isStackingHdr) stringResource(R.string.gcam_stacking_msg) else state.statusBanner
+                // Live Photo 3s recording / Stacking HDR+ indicator / Status banner
+                val bannerText = when {
+                    state.isRecordingLivePhoto -> "LIVE · ${state.livePhotoSecondsRemaining}s"
+                    state.isStackingHdr -> stringResource(R.string.gcam_stacking_msg)
+                    else -> state.statusBanner
+                }
+                val isHighlightBanner = state.isRecordingLivePhoto || state.isStackingHdr
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !bannerText.isNullOrBlank(),
                     enter = fadeIn(),
@@ -467,11 +540,11 @@ fun CameraScreen(
                     Surface(
                         color = GlassSurface,
                         shape = RoundedCornerShape(99.dp),
-                        border = BorderStroke(0.5.dp, if (state.isStackingHdr) CinemaAmber else GlassBorder)
+                        border = BorderStroke(0.5.dp, if (isHighlightBanner) CinemaAmber else GlassBorder)
                     ) {
                         Text(
                             text = bannerText.orEmpty(),
-                            color = if (state.isStackingHdr) CinemaAmber else TextPrimary,
+                            color = if (isHighlightBanner) CinemaAmber else TextPrimary,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
@@ -559,7 +632,8 @@ fun CameraScreen(
                 )
             },
             onSwitchCamera = viewModel::switchCamera,
-            onOpenGallery = onOpenGallery
+            onOpenGallery = onOpenGallery,
+            modifier = Modifier.zIndex(10f)
         )
     }
 
@@ -577,7 +651,8 @@ fun CameraScreen(
             onMirrorSelfieToggle = viewModel::setMirrorSelfieEnabled,
             onVideoQualityChange = viewModel::setVideoQuality,
             onVideoFpsChange = viewModel::setVideoFps,
-            onRawToggle = viewModel::setRawEnabled
+            onRawToggle = viewModel::setRawEnabled,
+            onLivePhotoToggle = viewModel::setLivePhotoEnabled
         )
     }
 
