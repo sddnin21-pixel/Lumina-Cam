@@ -1,0 +1,660 @@
+package com.example.camera
+
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Range
+import android.view.Surface
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.example.data.model.AspectRatioOption
+import com.example.data.model.CameraCapabilities
+import com.example.data.model.CameraMode
+import com.example.data.model.CameraSettings
+import com.example.data.model.FlashMode
+import com.example.data.model.ProSettings
+import com.example.data.model.SlateMetadata
+import com.example.data.model.VideoQualityOption
+import com.example.data.repository.MediaStoreRepository
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+class CameraManager(private val context: Context) {
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var extensionsManager: ExtensionsManager? = null
+    private var camera: Camera? = null
+    private var imageCapture: ImageCapture? = null
+    private var imageAnalysis: ImageAnalysis? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var activeRecording: Recording? = null
+    private var previewSurface: Surface? = null
+
+    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    var currentTargetRotation: Int = Surface.ROTATION_0
+        set(value) {
+            field = value
+            imageCapture?.targetRotation = value
+            videoCapture?.targetRotation = value
+        }
+
+    suspend fun initialize(): Boolean {
+        return try {
+            val provider = getCameraProvider()
+            cameraProvider = provider
+            extensionsManager = runCatching { getExtensionsManager(provider) }.getOrNull()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun getCameraProvider(): ProcessCameraProvider =
+        suspendCancellableCoroutine { cont ->
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                try {
+                    cont.resume(future.get())
+                } catch (e: Exception) {
+                    if (cont.isActive) cont.cancel(e)
+                }
+            }, ContextCompat.getMainExecutor(context))
+        }
+
+    private suspend fun getExtensionsManager(provider: ProcessCameraProvider): ExtensionsManager =
+        suspendCancellableCoroutine { cont ->
+            val future = ExtensionsManager.getInstanceAsync(context, provider)
+            future.addListener({
+                try {
+                    cont.resume(future.get())
+                } catch (e: Exception) {
+                    if (cont.isActive) cont.cancel(e)
+                }
+            }, ContextCompat.getMainExecutor(context))
+        }
+
+    data class BindResult(
+        val capabilities: CameraCapabilities,
+        val activeExtensionBadge: String?,
+        val fallbackMessage: String? = null
+    )
+
+    fun bindCamera(
+        lifecycleOwner: LifecycleOwner,
+        surfaceTexture: SurfaceTexture,
+        mode: CameraMode,
+        isFrontCamera: Boolean,
+        settings: CameraSettings,
+        flashMode: FlashMode,
+        onHistogramUpdate: (List<Float>) -> Unit
+    ): BindResult {
+        val provider = cameraProvider ?: return BindResult(CameraCapabilities(), null, "Camera chưa sẵn sàng")
+        val baseSelector = if (isFrontCamera) {
+            CameraSelector.DEFAULT_FRONT_CAMERA
+        } else {
+            CameraSelector.DEFAULT_BACK_CAMERA
+        }
+
+        val resolvedBaseSelector = when {
+            runCatching { provider.hasCamera(baseSelector) }.getOrDefault(false) -> baseSelector
+            runCatching { provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) ->
+                CameraSelector.DEFAULT_BACK_CAMERA
+            runCatching { provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) ->
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            else -> return BindResult(CameraCapabilities(), null, "Không tìm thấy cảm biến máy ảnh")
+        }
+
+        val extMgr = extensionsManager
+        val supportsBokeh = extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.BOKEH) == true
+        val supportsNight = extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.NIGHT) == true
+        val supportsHdr = extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.HDR) == true
+
+        var activeBadge: String? = null
+        var fallbackMsg: String? = null
+
+        val targetSelector = when (mode) {
+            CameraMode.PORTRAIT -> if (supportsBokeh && extMgr != null) {
+                activeBadge = "BOKEH"
+                extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.BOKEH)
+            } else {
+                fallbackMsg = "Thiết bị không hỗ trợ Bokeh phần cứng — đang dùng chế độ tối ưu"
+                resolvedBaseSelector
+            }
+            CameraMode.NIGHT -> if (supportsNight && extMgr != null) {
+                activeBadge = "NIGHT"
+                extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.NIGHT)
+            } else {
+                fallbackMsg = "Thiết bị không hỗ trợ Night Extension — đang dùng gộp khung HDR+E"
+                resolvedBaseSelector
+            }
+            CameraMode.PHOTO -> if (supportsHdr && extMgr != null) {
+                activeBadge = "HDR"
+                extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.HDR)
+            } else {
+                resolvedBaseSelector
+            }
+            CameraMode.PRO, CameraMode.VIDEO -> resolvedBaseSelector
+        }
+
+        val aspectStrategy = when (settings.aspectRatio) {
+            AspectRatioOption.RATIO_16_9, AspectRatioOption.FULL ->
+                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            AspectRatioOption.RATIO_4_3, AspectRatioOption.RATIO_1_1 ->
+                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        }
+
+        val resolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(aspectStrategy)
+            .build()
+
+        // Connect CameraX Preview directly to the OpenGL ES SurfaceTexture
+        val preview = Preview.Builder()
+            .setResolutionSelector(resolutionSelector)
+            .build()
+            .also { prev ->
+                prev.setSurfaceProvider(ContextCompat.getMainExecutor(context)) { request ->
+                    val res = request.resolution
+                    surfaceTexture.setDefaultBufferSize(res.width, res.height)
+                    previewSurface?.release()
+                    val surface = Surface(surfaceTexture)
+                    previewSurface = surface
+                    request.provideSurface(surface, cameraExecutor) { result ->
+                        if (result.surface === previewSurface) {
+                            runCatching { previewSurface?.release() }
+                            previewSurface = null
+                        }
+                    }
+                }
+            }
+
+        val targetAspectInt = when (settings.aspectRatio) {
+            AspectRatioOption.RATIO_16_9, AspectRatioOption.FULL -> AspectRatio.RATIO_16_9
+            else -> AspectRatio.RATIO_4_3
+        }
+
+        val capture = ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setTargetRotation(currentTargetRotation)
+            .setResolutionSelector(resolutionSelector)
+            .setFlashMode(mapFlashMode(flashMode))
+            .build()
+        imageCapture = capture
+
+        val useCaseGroupBuilder = UseCaseGroup.Builder().addUseCase(preview)
+        var boundVideo = false
+
+        if (mode == CameraMode.VIDEO) {
+            val preferredQuality = if (settings.videoQuality == VideoQualityOption.UHD_4K) {
+                Quality.UHD
+            } else {
+                Quality.FHD
+            }
+            val qualitySelector = QualitySelector.fromOrderedList(
+                listOf(preferredQuality, Quality.FHD, Quality.HD, Quality.SD),
+                FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
+            )
+            val recorder = Recorder.Builder()
+                .setQualitySelector(qualitySelector)
+                .setAspectRatio(targetAspectInt)
+                .build()
+            val vc = VideoCapture.withOutput(recorder).apply {
+                targetRotation = currentTargetRotation
+            }
+            videoCapture = vc
+            useCaseGroupBuilder.addUseCase(vc)
+            boundVideo = true
+        } else {
+            videoCapture = null
+            useCaseGroupBuilder.addUseCase(capture)
+        }
+
+        if (mode == CameraMode.PRO && settings.showHistogram) {
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(resolutionSelector)
+                .build()
+                .also {
+                    it.setAnalyzer(
+                        cameraExecutor,
+                        HistogramAnalyzer(onHistogramReady = onHistogramUpdate)
+                    )
+                }
+            imageAnalysis = analysis
+            useCaseGroupBuilder.addUseCase(analysis)
+        } else {
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
+        }
+
+        provider.unbindAll()
+
+        val boundCamera = try {
+            val groupWithSnapshot = if (boundVideo) {
+                runCatching {
+                    provider.bindToLifecycle(
+                        lifecycleOwner,
+                        targetSelector,
+                        UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(videoCapture!!)
+                            .addUseCase(capture)
+                            .build()
+                    )
+                }.getOrNull()
+            } else null
+
+            groupWithSnapshot ?: provider.bindToLifecycle(
+                lifecycleOwner,
+                targetSelector,
+                useCaseGroupBuilder.build()
+            )
+        } catch (_: Exception) {
+            activeBadge = null
+            fallbackMsg = fallbackMsg ?: "Đang dùng cấu hình camera tương thích"
+            runCatching {
+                provider.unbindAll()
+                val simpleGroup = UseCaseGroup.Builder().addUseCase(preview)
+                if (mode == CameraMode.VIDEO && videoCapture != null) {
+                    simpleGroup.addUseCase(videoCapture!!)
+                } else {
+                    simpleGroup.addUseCase(capture)
+                }
+                provider.bindToLifecycle(lifecycleOwner, resolvedBaseSelector, simpleGroup.build())
+            }.getOrNull()
+        }
+
+        camera = boundCamera
+        if (boundCamera != null) {
+            boundCamera.cameraControl.enableTorch(flashMode == FlashMode.TORCH && boundCamera.cameraInfo.hasFlashUnit())
+        }
+
+        val capabilities = inspectCapabilities(
+            boundCamera = boundCamera,
+            supportsHdr = supportsHdr,
+            supportsBokeh = supportsBokeh,
+            supportsNight = supportsNight
+        )
+
+        if (mode == CameraMode.PRO && settings.enableRaw && capabilities.supportsRaw) {
+            activeBadge = "RAW"
+        }
+
+        return BindResult(
+            capabilities = capabilities,
+            activeExtensionBadge = activeBadge,
+            fallbackMessage = fallbackMsg
+        )
+    }
+
+    private fun inspectCapabilities(
+        boundCamera: Camera?,
+        supportsHdr: Boolean,
+        supportsBokeh: Boolean,
+        supportsNight: Boolean
+    ): CameraCapabilities {
+        if (boundCamera == null) return CameraCapabilities()
+        val info = boundCamera.cameraInfo
+        val zoomState = info.zoomState.value
+        val minZoom = zoomState?.minZoomRatio ?: 1f
+        val maxZoom = (zoomState?.maxZoomRatio ?: 4f).coerceAtLeast(1f)
+        val hasFlash = info.hasFlashUnit()
+        val supportsUltraWide = minZoom < 0.85f
+
+        val zoomPresets = buildList {
+            if (supportsUltraWide) add(0.5f.coerceAtLeast(minZoom))
+            add(1f)
+            if (maxZoom >= 2f) add(2f)
+            if (maxZoom >= 3.2f) add(3.2f)
+            if (maxZoom >= 5f) add(5f)
+        }
+
+        val expState = info.exposureState
+        val expRange = if (expState.isExposureCompensationSupported) {
+            expState.exposureCompensationRange
+        } else null
+        val expStep = expState.exposureCompensationStep.toFloat()
+
+        var isoRange: Range<Int>? = null
+        var shutterRange: Range<Long>? = null
+        var minFocusDist = 0f
+        var supportsRaw = false
+        var supports60fps = false
+
+        runCatching {
+            val c2Info = Camera2CameraInfo.from(info)
+            isoRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            shutterRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+            minFocusDist = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            val caps = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+            supportsRaw = caps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
+            val fpsRanges = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            supports60fps = fpsRanges?.any { it.upper >= 60 } == true
+        }
+
+        val videoCaps = runCatching { Recorder.getVideoCapabilities(info) }.getOrNull()
+        val supportedQualities = runCatching {
+            videoCaps?.getSupportedQualities(androidx.camera.core.DynamicRange.SDR).orEmpty()
+        }.getOrDefault(emptyList())
+        val supports4k = supportedQualities.contains(Quality.UHD)
+
+        return CameraCapabilities(
+            minZoom = minZoom,
+            maxZoom = maxZoom,
+            hasFlash = hasFlash,
+            supportsUltraWide = supportsUltraWide,
+            supportsRaw = supportsRaw,
+            supportsHdrExtension = supportsHdr,
+            supportsBokehExtension = supportsBokeh,
+            supportsNightExtension = supportsNight,
+            supports4k = supports4k,
+            supports60fps = supports60fps,
+            isoRange = isoRange,
+            exposureTimeRangeNs = shutterRange,
+            minFocusDistance = minFocusDist,
+            exposureCompRange = expRange,
+            exposureCompStep = expStep,
+            availableZoomPresets = zoomPresets
+        )
+    }
+
+    fun applyFlashMode(flashMode: FlashMode) {
+        imageCapture?.flashMode = mapFlashMode(flashMode)
+        camera?.let { cam ->
+            if (cam.cameraInfo.hasFlashUnit()) {
+                cam.cameraControl.enableTorch(flashMode == FlashMode.TORCH)
+            }
+        }
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        camera?.let { cam ->
+            val range = cam.cameraInfo.zoomState.value
+            val min = range?.minZoomRatio ?: 1f
+            val max = range?.maxZoomRatio ?: 4f
+            cam.cameraControl.setZoomRatio(ratio.coerceIn(min, max))
+        }
+    }
+
+    fun setExposureCompensation(evIndex: Int) {
+        camera?.let { cam ->
+            val state = cam.cameraInfo.exposureState
+            if (state.isExposureCompensationSupported) {
+                val range = state.exposureCompensationRange
+                cam.cameraControl.setExposureCompensationIndex(evIndex.coerceIn(range.lower, range.upper))
+            }
+        }
+    }
+
+    fun focusAtNormalizedPoint(xFraction: Float, yFraction: Float, lockAeAf: Boolean) {
+        val cam = camera ?: return
+        runCatching {
+            val factory = SurfaceOrientedMeteringPointFactory(1f, 1f)
+            val point = factory.createPoint(xFraction.coerceIn(0f, 1f), yFraction.coerceIn(0f, 1f))
+            val actionBuilder = FocusMeteringAction.Builder(
+                point,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            )
+            if (lockAeAf) {
+                actionBuilder.disableAutoCancel()
+            } else {
+                actionBuilder.setAutoCancelDuration(4, TimeUnit.SECONDS)
+            }
+            cam.cameraControl.startFocusAndMetering(actionBuilder.build())
+        }
+    }
+
+    fun applyProSettings(pro: ProSettings) {
+        val cam = camera ?: return
+        setExposureCompensation(pro.evIndex)
+        runCatching {
+            val c2Control = Camera2CameraControl.from(cam.cameraControl)
+            val optionsBuilder = CaptureRequestOptions.Builder()
+
+            if (pro.isManualIso || pro.isManualShutter) {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.CONTROL_AE_MODE_OFF
+                )
+                if (pro.isManualIso) {
+                    optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, pro.iso)
+                }
+                if (pro.isManualShutter) {
+                    optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, pro.shutterSpeedNs)
+                }
+            } else {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.CONTROL_AE_MODE_ON
+                )
+            }
+
+            if (pro.isManualFocus) {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_OFF
+                )
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.LENS_FOCUS_DISTANCE,
+                    pro.focusDistance
+                )
+            } else {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
+            }
+
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AWB_MODE,
+                pro.whiteBalance.awbMode
+            )
+
+            c2Control.setCaptureRequestOptions(optionsBuilder.build())
+        }
+    }
+
+    fun resetProSettings() {
+        val cam = camera ?: return
+        setExposureCompensation(0)
+        runCatching {
+            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+        }
+    }
+
+    /**
+     * Captures [frameCount] JPEG frames sequentially for multi-frame HDR+ / Night stacking.
+     */
+    fun captureBurstFrames(
+        frameCount: Int,
+        onComplete: (List<ByteArray>) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val target = frameCount.coerceIn(1, 5)
+        val captured = ArrayList<ByteArray>(target)
+
+        fun captureNext() {
+            val capture = imageCapture ?: run {
+                if (captured.isNotEmpty()) onComplete(captured)
+                else onError("Camera chưa sẵn sàng để chụp")
+                return
+            }
+            capture.takePicture(
+                cameraExecutor,
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        try {
+                            val buffer: ByteBuffer = image.planes[0].buffer
+                            val bytes = ByteArray(buffer.remaining())
+                            buffer.get(bytes)
+                            captured.add(bytes)
+                        } catch (_: Exception) {
+                            // Continue with remaining burst frames.
+                        } finally {
+                            image.close()
+                        }
+                        if (captured.size >= target) {
+                            onComplete(captured)
+                        } else {
+                            captureNext()
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        if (captured.isNotEmpty()) onComplete(captured)
+                        else onError(exception.localizedMessage ?: "Chụp ảnh thất bại")
+                    }
+                }
+            )
+        }
+
+        captureNext()
+    }
+
+    fun captureDirectToMediaStore(
+        onSaved: (Uri) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val capture = imageCapture ?: run {
+            onError("Camera chưa sẵn sàng")
+            return
+        }
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val name = "LUMINA_$timestamp.jpg"
+        val contentValues = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, MediaStoreRepository.ALBUM_PICTURES)
+            } else {
+                val dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_PICTURES
+                ).resolve("LuminaCam")
+                dir.mkdirs()
+                put(MediaStore.Images.Media.DATA, dir.resolve(name).absolutePath)
+            }
+        }
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(
+            context.contentResolver,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            contentValues
+        ).build()
+
+        capture.takePicture(
+            outputOptions,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    outputFileResults.savedUri?.let(onSaved) ?: onError("Không lưu được ảnh")
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    onError(exception.localizedMessage ?: "Chụp ảnh thất bại")
+                }
+            }
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startRecording(
+        withAudio: Boolean,
+        slate: SlateMetadata,
+        onEvent: (VideoRecordEvent) -> Unit
+    ): Boolean {
+        val vc = videoCapture ?: return false
+        val name = slate.buildVideoFileName()
+
+        val contentValues = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, MediaStoreRepository.ALBUM_MOVIES)
+            }
+        }
+
+        val mediaStoreOptions = MediaStoreOutputOptions.Builder(
+            context.contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        ).setContentValues(contentValues).build()
+
+        return try {
+            var pending = vc.output.prepareRecording(context, mediaStoreOptions)
+            if (withAudio) pending = pending.withAudioEnabled()
+            activeRecording = pending.start(ContextCompat.getMainExecutor(context), onEvent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun pauseRecording() {
+        runCatching { activeRecording?.pause() }
+    }
+
+    fun resumeRecording() {
+        runCatching { activeRecording?.resume() }
+    }
+
+    fun stopRecording() {
+        runCatching { activeRecording?.stop() }
+        activeRecording = null
+    }
+
+    fun release() {
+        runCatching { stopRecording() }
+        runCatching { imageAnalysis?.clearAnalyzer() }
+        runCatching { previewSurface?.release() }
+        previewSurface = null
+        runCatching { cameraProvider?.unbindAll() }
+        runCatching { cameraExecutor.shutdown() }
+    }
+
+    private fun mapFlashMode(mode: FlashMode): Int = when (mode) {
+        FlashMode.OFF, FlashMode.TORCH -> ImageCapture.FLASH_MODE_OFF
+        FlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
+        FlashMode.ON -> ImageCapture.FLASH_MODE_ON
+    }
+}

@@ -1,0 +1,131 @@
+<resources>
+    <string name="app_name">Lumina Cam</string>
+
+    <!-- Camera modes -->
+    <string name="mode_pro">PRO</string>
+    <string name="mode_photo">ẢNH</string>
+    <string name="mode_portrait">CHÂN DUNG</string>
+    <string name="mode_video">VIDEO</string>
+    <string name="mode_night">ĐÊM</string>
+
+    <!-- Top controls & badges -->
+    <string name="cd_flash">Chế độ đèn flash</string>
+    <string name="cd_aspect_ratio">Tỉ lệ khung hình</string>
+    <string name="cd_timer">Hẹn giờ chụp</string>
+    <string name="cd_quick_settings">Cài đặt nhanh</string>
+    <string name="cd_filters">Bộ lọc màu</string>
+    <string name="cd_switch_camera">Đổi camera trước sau</string>
+    <string name="cd_shutter">Nút chụp</string>
+    <string name="cd_gallery">Mở thư viện ảnh</string>
+    <string name="cd_pause_resume">Tạm dừng hoặc tiếp tục quay</string>
+    <string name="cd_snapshot">Chụp nhanh khi đang quay</string>
+    <string name="cd_mic_toggle">Bật hoặc tắt micro</string>
+    <string name="cd_back">Quay lại</string>
+    <string name="cd_info">Thông tin EXIF</string>
+    <string name="cd_share">Chia sẻ</string>
+    <string name="cd_delete">Xóa tệp</string>
+    <string name="cd_play_video">Phát video</string>
+    <string name="cd_ae_af_lock">Đã khóa sáng và lấy nét</string>
+
+    <!-- Quick Settings -->
+    <string name="settings_title">Cài đặt nhanh</string>
+    <string name="settings_grid">Lưới bố cục</string>
+    <string name="grid_off">Tắt</string>
+    <string name="grid_thirds">3×3</string>
+    <string name="grid_golden">Tỉ lệ vàng</string>
+    <string name="grid_diagonal">Đường chéo</string>
+    <string name="settings_horizon">Thước cân bằng điện tử</string>
+    <string name="settings_watermark">Khung ảnh Watermark EXIF</string>
+    <string name="settings_histogram">Histogram thời gian thực (Pro)</string>
+    <string name="settings_sound">Âm thanh màn trập</string>
+    <string name="settings_mirror">Lật gương ảnh selfie</string>
+    <string name="settings_video_quality">Chất lượng video</string>
+    <string name="settings_video_fps">Tốc độ khung hình</string>
+    <string name="settings_raw">Lưu ảnh RAW (DNG)</string>
+    <string name="settings_raw_unsupported">Thiết bị không hỗ trợ cảm biến RAW</string>
+
+    <!-- Pro controls -->
+    <string name="pro_ev">EV</string>
+    <string name="pro_iso">ISO</string>
+    <string name="pro_shutter">S</string>
+    <string name="pro_wb">WB</string>
+    <string name="pro_mf">MF</string>
+    <string name="pro_raw">RAW</string>
+    <string name="pro_auto">AUTO</string>
+    <string name="wb_auto">Tự động</string>
+    <string name="wb_daylight">Nắng</string>
+    <string name="wb_cloudy">Mây</string>
+    <string name="wb_tungsten">Đèn vàng</string>
+    <string name="wb_fluorescent">Huỳnh quang</string>
+
+    <!-- Filters -->
+    <string name="filter_intensity">Cường độ</string>
+    <string name="filter_original">Gốc</string>
+    <string name="filter_classic_chrome">Classic Chrome</string>
+    <string name="filter_warm_film">Warm Film</string>
+    <string name="filter_noir">Noir B&amp;W</string>
+    <string name="filter_cyber_night">Cyber Night</string>
+    <string name="filter_vivid_pop">Vivid Pop</string>
+
+    <!-- GCam Mod China -->
+    <string name="gcam_hdr_label">HDR+</string>
+    <string name="gcam_config_title">Hồ sơ Config (GCam)</string>
+    <string name="gcam_lib_patcher_title">Lib Patcher</string>
+    <string name="gcam_import_json">Nhập JSON</string>
+    <string name="gcam_export_json">Xuất JSON</string>
+    <string name="gcam_open_lib_patcher">Tinh chỉnh sâu Lib Patcher</string>
+    <string name="gcam_watermark_style">Kiểu khung Leica</string>
+    <string name="watermark_white">Viền trắng</string>
+    <string name="watermark_matte_black">Đen nhám</string>
+    <string name="gcam_custom_device">Tên máy tùy chỉnh</string>
+    <string name="gcam_stacking_msg">Đang gộp đa khung HDR+...</string>
+
+    <!-- Blackmagic Cinema -->
+    <string name="cinema_lut_title">3D LUT (.cube)</string>
+    <string name="cinema_import_cube">Nạp .cube</string>
+    <string name="cinema_assist_title">Cinema Assist</string>
+    <string name="cinema_peaking">Focus Peaking</string>
+    <string name="cinema_peaking_sensitivity">Độ nhạy nét</string>
+    <string name="cinema_zebra">Zebra Stripes (cháy sáng)</string>
+    <string name="cinema_frame_guides">Frame Guides</string>
+    <string name="cinema_frame_opacity">Độ mờ viền ngoài</string>
+    <string name="cinema_anamorphic">Anamorphic De-squeeze</string>
+    <string name="cinema_slate_title">Bảng Slate (Clapperboard)</string>
+    <string name="cinema_slate_reel">REEL</string>
+    <string name="cinema_slate_scene">SCENE</string>
+    <string name="cinema_slate_take">TAKE</string>
+    <string name="cinema_slate_cam">CAM</string>
+    <string name="cinema_save">Lưu</string>
+
+    <!-- Permissions -->
+    <string name="permission_camera_title">Sẵn sàng bắt trọn khoảnh khắc</string>
+    <string name="permission_camera_desc">Lumina Cam cần quyền truy cập máy ảnh để hiển thị khung ngắm trực tiếp, điều khiển thông số Pro và chụp ảnh sắc nét.</string>
+    <string name="permission_camera_denied_desc">Quyền máy ảnh đã bị từ chối vĩnh viễn. Vui lòng mở Cài đặt ứng dụng để cấp quyền sử dụng camera.</string>
+    <string name="permission_grant">Cấp quyền máy ảnh</string>
+    <string name="permission_open_settings">Mở Cài đặt</string>
+    <string name="permission_audio_title">Ghi âm cho Video</string>
+    <string name="permission_audio_desc">Cấp quyền micro để thu âm khi quay video. Bạn vẫn có thể quay video không tiếng nếu bỏ qua.</string>
+    <string name="permission_audio_allow">Cho phép Micro</string>
+    <string name="permission_audio_skip">Bỏ qua</string>
+
+    <!-- Gallery & EXIF -->
+    <string name="gallery_empty_title">Chưa có ảnh hoặc video</string>
+    <string name="gallery_empty_desc">Những khoảnh khắc chụp bằng Lumina Cam sẽ xuất hiện tại đây.</string>
+    <string name="exif_title">Thông tin ảnh</string>
+    <string name="exif_resolution">Độ phân giải</string>
+    <string name="exif_size">Dung lượng</string>
+    <string name="exif_format">Định dạng</string>
+    <string name="exif_focal_length">Tiêu cự</string>
+    <string name="exif_aperture">Khẩu độ</string>
+    <string name="exif_shutter">Tốc độ màn trập</string>
+    <string name="exif_iso">ISO</string>
+    <string name="exif_date">Ngày chụp</string>
+    <string name="exif_device">Thiết bị</string>
+    <string name="exif_profile_lut">Profile / LUT</string>
+    <string name="exif_slate_codec">Slate / Codec</string>
+    <string name="delete_confirm_title">Xóa tệp này?</string>
+    <string name="delete_confirm_desc">Hành động này sẽ xóa vĩnh viễn ảnh/video khỏi thiết bị.</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_delete">Xóa</string>
+    <string name="share_title">Chia sẻ qua</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Lumina Cam",
+  "description": "Ứng dụng máy ảnh chuyên nghiệp phong cách flagship tối giản AMOLED với chế độ Pro Camera2, bộ lọc film thời gian thực, thước cân bằng, histogram và trình xem EXIF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
