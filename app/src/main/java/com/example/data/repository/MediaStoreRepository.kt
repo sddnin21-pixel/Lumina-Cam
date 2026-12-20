@@ -3,20 +3,27 @@ package com.example.data.repository
 import android.app.PendingIntent
 import android.app.RecoverableSecurityException
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
+import com.example.data.model.BokehShape
 import com.example.data.model.ExifMetadata
 import com.example.data.model.MediaItem
+import com.example.data.model.RefocusSidecarMeta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,6 +40,9 @@ class MediaStoreRepository(private val context: Context) {
         const val ALBUM_PICTURES = "Pictures/LuminaCam"
         const val ALBUM_MOVIES = "Movies/LuminaCam"
     }
+
+    private val refocusCacheDir: File
+        get() = File(context.filesDir, "refocus_cache").apply { mkdirs() }
 
     suspend fun loadGalleryItems(): List<MediaItem> = withContext(Dispatchers.IO) {
         val items = mutableListOf<MediaItem>()
@@ -83,18 +93,20 @@ class MediaStoreRepository(private val context: Context) {
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
+                    val displayName = cursor.getString(nameCol) ?: "IMG_$id.jpg"
                     val uri = ContentUris.withAppendedId(collection, id)
                     result.add(
                         MediaItem(
                             id = id,
                             uri = uri,
-                            displayName = cursor.getString(nameCol) ?: "IMG_$id.jpg",
+                            displayName = displayName,
                             mimeType = cursor.getString(mimeCol) ?: "image/jpeg",
                             dateAddedSec = cursor.getLong(dateCol),
                             sizeBytes = cursor.getLong(sizeCol),
                             width = cursor.getInt(wCol),
                             height = cursor.getInt(hCol),
-                            isVideo = false
+                            isVideo = false,
+                            hasRefocusData = hasRefocusSidecar(displayName)
                         )
                     )
                 }
@@ -167,6 +179,212 @@ class MediaStoreRepository(private val context: Context) {
         return result
     }
 
+    suspend fun importImageToGallery(sourceUri: Uri): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val displayName = "LUMINA_IMP_$timestamp.jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, ALBUM_PICTURES)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                        "LuminaCam"
+                    ).apply { mkdirs() }
+                    @Suppress("DEPRECATION")
+                    put(MediaStore.Images.Media.DATA, File(dir, displayName).absolutePath)
+                }
+            }
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val destUri = context.contentResolver.insert(collection, values)
+                ?: error("Không tạo được bản ghi thư viện")
+            try {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    context.contentResolver.openOutputStream(destUri)?.use { output ->
+                        input.copyTo(output)
+                    } ?: error("Không mở được luồng ghi")
+                } ?: error("Không mở được ảnh nguồn")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val done = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    context.contentResolver.update(destUri, done, null, null)
+                }
+                destUri
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(destUri, null, null) }
+                throw e
+            }
+        }
+    }
+
+    suspend fun saveEditedBitmap(
+        bitmap: Bitmap,
+        displayNamePrefix: String = "LUMINA_EDIT",
+        note: String = ""
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val displayName = "${displayNamePrefix}_$timestamp.jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, ALBUM_PICTURES)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                        "LuminaCam"
+                    ).apply { mkdirs() }
+                    @Suppress("DEPRECATION")
+                    put(MediaStore.Images.Media.DATA, File(dir, displayName).absolutePath)
+                }
+            }
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val destUri = context.contentResolver.insert(collection, values)
+                ?: error("Không lưu được ảnh chỉnh sửa")
+            try {
+                context.contentResolver.openOutputStream(destUri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                } ?: error("Không mở được luồng ghi")
+                if (note.isNotBlank()) {
+                    runCatching {
+                        context.contentResolver.openFileDescriptor(destUri, "rw")?.use { pfd ->
+                            val exif = ExifInterface(pfd.fileDescriptor)
+                            exif.setAttribute(ExifInterface.TAG_USER_COMMENT, note)
+                            exif.saveAttributes()
+                        }
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.update(
+                        destUri,
+                        ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                        null,
+                        null
+                    )
+                }
+                destUri
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(destUri, null, null) }
+                throw e
+            }
+        }
+    }
+
+    suspend fun overwriteBitmap(targetUri: Uri, bitmap: Bitmap): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openOutputStream(targetUri, "w")?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            } ?: error("Không ghi đè được ảnh")
+            Unit
+        }
+    }
+
+    suspend fun loadBitmapFromUri(uri: Uri, maxDim: Int = 1600): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            var sample = 1
+            while ((bounds.outWidth / sample) > maxDim || (bounds.outHeight / sample) > maxDim) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+        }.getOrNull()
+    }
+
+    // ---- Refocus Sidecar (DSLR Bokeh depth metadata) ----
+
+    private fun sidecarKey(displayName: String): String =
+        displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
+
+    fun hasRefocusSidecar(displayName: String): Boolean {
+        val meta = File(refocusCacheDir, "${sidecarKey(displayName)}.json")
+        return meta.exists()
+    }
+
+    suspend fun saveRefocusSidecar(
+        displayName: String,
+        original: Bitmap,
+        mask: Bitmap,
+        aperture: Float,
+        bokehShape: BokehShape,
+        focusX: Float,
+        focusY: Float,
+        focusDepth: Float = 0f
+    ): Result<RefocusSidecarMeta> = withContext(Dispatchers.IO) {
+        runCatching {
+            val key = sidecarKey(displayName)
+            val origFile = File(refocusCacheDir, "${key}_orig.jpg")
+            val maskFile = File(refocusCacheDir, "${key}_mask.png")
+            val metaFile = File(refocusCacheDir, "$key.json")
+
+            origFile.outputStream().use { original.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            maskFile.outputStream().use { mask.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+            val meta = RefocusSidecarMeta(
+                originalPath = origFile.absolutePath,
+                maskPath = maskFile.absolutePath,
+                aperture = aperture,
+                bokehShape = bokehShape,
+                focusX = focusX,
+                focusY = focusY,
+                focusDepth = focusDepth
+            )
+            val json = JSONObject().apply {
+                put("originalPath", meta.originalPath)
+                put("maskPath", meta.maskPath)
+                put("aperture", meta.aperture.toDouble())
+                put("bokehShape", meta.bokehShape.name)
+                put("focusX", meta.focusX.toDouble())
+                put("focusY", meta.focusY.toDouble())
+                put("focusDepth", meta.focusDepth.toDouble())
+            }
+            metaFile.writeText(json.toString(2), Charsets.UTF_8)
+            meta
+        }
+    }
+
+    suspend fun loadRefocusSidecar(displayName: String): RefocusSidecarMeta? = withContext(Dispatchers.IO) {
+        val metaFile = File(refocusCacheDir, "${sidecarKey(displayName)}.json")
+        if (!metaFile.exists()) return@withContext null
+        runCatching {
+            val obj = JSONObject(metaFile.readText(Charsets.UTF_8))
+            RefocusSidecarMeta(
+                originalPath = obj.getString("originalPath"),
+                maskPath = obj.getString("maskPath"),
+                aperture = obj.optDouble("aperture", 2.8).toFloat(),
+                bokehShape = runCatching { BokehShape.valueOf(obj.optString("bokehShape")) }
+                    .getOrDefault(BokehShape.CIRCULAR),
+                focusX = obj.optDouble("focusX", 0.5).toFloat(),
+                focusY = obj.optDouble("focusY", 0.45).toFloat(),
+                focusDepth = obj.optDouble("focusDepth", 0.0).toFloat()
+            )
+        }.getOrNull()
+    }
+
     suspend fun loadThumbnail(item: MediaItem, sizePx: Int = 256): Bitmap? =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -181,7 +399,7 @@ class MediaStoreRepository(private val context: Context) {
                         retriever.release()
                     }
                 } else {
-                    null
+                    loadBitmapFromUri(item.uri, sizePx)
                 }
             }.getOrNull()
         }
@@ -196,13 +414,14 @@ class MediaStoreRepository(private val context: Context) {
         if (item.isVideo) {
             val slatePart = item.displayName.substringBeforeLast('.')
                 .takeIf { it.contains("_S") && it.contains("_T") } ?: "—"
+            val isLive = item.displayName.startsWith("LUMINA_LIVE")
             return@withContext ExifMetadata(
                 resolution = resStr,
                 fileSize = sizeStr,
-                format = formatStr,
+                format = if (isLive) "LIVE MP4" else formatStr,
                 dateTime = fallbackDate,
                 device = "${Build.MANUFACTURER} ${Build.MODEL}",
-                slateOrCodec = "$slatePart · H.264/MP4"
+                slateOrCodec = if (isLive) "Live Photo 3s · MP4" else "$slatePart · MP4"
             )
         }
 

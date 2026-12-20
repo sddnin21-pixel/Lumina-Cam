@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "vivo_zeiss_crisp",
+  "name": "Vivo Zeiss Crisp",
+  "subtitle": "Trong trẻo ban ngày, bầu trời xanh sạch, nét quang học mịn",
+  "description": "Phù hợp phong cảnh ban ngày, bầu trời xanh và kiến trúc cần độ trong trẻo, không viền nét halo.",
+  "warmTint": -0.04,
+  "linkedFilterId": "classic_chrome",
+  "linkedSoocId": "hdr_scape",
+  "accentHex": "#4BA3FF",
+  "libPatcher": {
+    "sharpness": 0.42,
+    "contrast": 0.16,
+    "shadowLift": 0.10,
+    "highlightRolloff": 0.34,
+    "saturation": 0.08,
+    "vibrance": 0.16,
+    "temperatureBias": -0.04,
+    "tintBias": 0.0,
+    "vignette": 0.08,
+    "grain": 0.0,
+    "hdrFrames": 3
+  }
+}

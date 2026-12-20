@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "leica_authentic",
+  "name": "Leica Authentic",
+  "subtitle": "Bóng sâu cổ điển, highlight trung tính ấm, vignette ống kính M",
+  "description": "Phù hợp ánh sáng gắt, nắng chiều hoặc ảnh đời thường cần chiều sâu bóng đổ và nét quang học cổ điển.",
+  "warmTint": 0.04,
+  "linkedFilterId": "classic_chrome",
+  "linkedSoocId": "muted",
+  "accentHex": "#D4AF37",
+  "libPatcher": {
+    "sharpness": 0.20,
+    "contrast": 0.30,
+    "shadowLift": 0.03,
+    "highlightRolloff": 0.40,
+    "saturation": -0.10,
+    "vibrance": 0.04,
+    "temperatureBias": 0.04,
+    "tintBias": 0.0,
+    "vignette": 0.36,
+    "grain": 0.10,
+    "hdrFrames": 3
+  }
+}

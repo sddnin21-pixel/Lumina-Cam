@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "night_sight_clean",
+  "name": "Night Sight Clean",
+  "subtitle": "Gộp 5 khung, sharpness vừa phải, kìm đèn đường và neon",
+  "description": "Phù hợp chụp đêm cầm tay, phố neon và nguồn sáng mạnh cần sạch nhiễu và giữ chi tiết vùng tối.",
+  "warmTint": -0.04,
+  "linkedFilterId": "original",
+  "linkedSoocId": "natural",
+  "accentHex": "#7B8CFF",
+  "libPatcher": {
+    "sharpness": 0.22,
+    "contrast": 0.10,
+    "shadowLift": 0.34,
+    "highlightRolloff": 0.56,
+    "saturation": 0.06,
+    "vibrance": 0.10,
+    "temperatureBias": -0.04,
+    "tintBias": 0.0,
+    "vignette": 0.05,
+    "grain": 0.06,
+    "hdrFrames": 5
+  }
+}

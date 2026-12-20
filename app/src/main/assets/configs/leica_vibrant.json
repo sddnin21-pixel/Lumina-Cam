@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "leica_vibrant",
+  "name": "Leica Vibrant",
+  "subtitle": "Đỏ sâu, xanh cobalt trong, tương phản trung gian có lực",
+  "description": "Phù hợp ánh sáng ban ngày ngoài trời, kiến trúc và du lịch cần màu sắc rực rỡ nhưng vẫn giữ da tự nhiên.",
+  "warmTint": 0.06,
+  "linkedFilterId": "vivid_pop",
+  "linkedSoocId": "vivid",
+  "accentHex": "#E02020",
+  "libPatcher": {
+    "sharpness": 0.28,
+    "contrast": 0.22,
+    "shadowLift": 0.08,
+    "highlightRolloff": 0.28,
+    "saturation": 0.20,
+    "vibrance": 0.18,
+    "temperatureBias": 0.06,
+    "tintBias": 0.0,
+    "vignette": 0.14,
+    "grain": 0.04,
+    "hdrFrames": 3
+  }
+}

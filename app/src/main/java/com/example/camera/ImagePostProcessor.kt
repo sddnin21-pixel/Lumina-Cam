@@ -17,10 +17,15 @@ import android.provider.MediaStore
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.toColorInt
 import androidx.exifinterface.media.ExifInterface
+import com.example.ai.DepthMaskGenerator
+import com.example.data.model.BokehShape
+import com.example.data.model.CropOption
 import com.example.data.model.FilterPreset
 import com.example.data.model.FilterPresets
 import com.example.data.model.LibPatcherParams
 import com.example.data.model.LutData3D
+import com.example.data.model.SoocParams
+import com.example.data.model.WatermarkFrameMode
 import com.example.data.model.WatermarkStyle
 import com.example.data.repository.MediaStoreRepository
 import com.example.gl.OffscreenImageRenderer
@@ -40,17 +45,19 @@ data class ProcessedCaptureResult(
 )
 
 /**
- * Full capture post-processor:
+ * Full capture & gallery-export post-processor:
  * 1. Multi-frame HDR+/Night stacking via MultiFrameProcessor.
- * 2. Front-camera mirror & aspect crop.
- * 3. Film ColorMatrix preset + Offscreen OpenGL ES 3D LUT & Lib Patcher rendering
- *    (strictly WITHOUT Focus Peaking, Zebra Stripes, or Frame Guides).
- * 4. Optional Leica / Xiaomi Ultra white or matte-black EXIF watermark footer.
+ * 2. Front-camera mirror & aspect crop (incl. SOOC crop ratios).
+ * 3. Optional DSLR Depth Mask generation (ML Kit Subject Segmentation w/ fallback) + sidecar save.
+ * 4. Film ColorMatrix + Offscreen OpenGL ES (3D LUT + Lib Patcher + SOOC/HSL + Optical Bokeh),
+ *    strictly WITHOUT Focus Peaking, Zebra Stripes, or Frame Guides.
+ * 5. Optional Leica / Xiaomi Ultra / "Shot by Lumina" gallery frame watermark.
  */
 object ImagePostProcessor {
 
     suspend fun processAndSave(
         context: Context,
+        mediaStoreRepository: MediaStoreRepository,
         frames: List<ByteArray>,
         filterPreset: FilterPreset,
         filterIntensity: Float,
@@ -59,18 +66,28 @@ object ImagePostProcessor {
         shadowOffset: Float,
         lut: LutData3D?,
         lutIntensity: Float,
+        soocParams: SoocParams,
+        soocIntensity: Float,
         mirrorHorizontally: Boolean,
         enableWatermark: Boolean,
         watermarkStyle: WatermarkStyle,
+        watermarkFrameMode: WatermarkFrameMode,
         customDeviceLabel: String,
         profileName: String,
-        targetAspectRatio: Float?
+        targetAspectRatio: Float?,
+        applyPortraitBokeh: Boolean = false,
+        simulatedAperture: Float = 2.8f,
+        bokehShape: BokehShape = BokehShape.CIRCULAR,
+        portraitFocusX: Float = 0.5f,
+        portraitFocusY: Float = 0.45f
     ): ProcessedCaptureResult = withContext(Dispatchers.IO) {
         if (frames.isEmpty()) {
             return@withContext ProcessedCaptureResult(null, "", "Không có dữ liệu ảnh")
         }
 
         var workingBitmap: Bitmap? = null
+        var originalForRefocus: Bitmap? = null
+        var depthMask: Bitmap? = null
         var outputBitmap: Bitmap? = null
 
         try {
@@ -94,12 +111,14 @@ object ImagePostProcessor {
                 workingBitmap = mirrored
             }
 
-            // 3. Center-crop 1:1 if requested
-            if (targetAspectRatio != null && targetAspectRatio == 1f) {
-                val side = minOf(workingBitmap.width, workingBitmap.height)
-                val x = (workingBitmap.width - side) / 2
-                val y = (workingBitmap.height - side) / 2
-                val cropped = Bitmap.createBitmap(workingBitmap, x, y, side, side)
+            // 3. Crop ratio (SOOC crop overrides 1:1 target when specified)
+            val cropRatio = when {
+                soocParams.crop != CropOption.ORIGINAL -> soocParams.crop.ratio
+                targetAspectRatio == 1f -> 1f
+                else -> null
+            }
+            if (cropRatio != null) {
+                val cropped = cropToRatio(workingBitmap, cropRatio)
                 if (cropped !== workingBitmap) workingBitmap.recycle()
                 workingBitmap = cropped
             }
@@ -118,28 +137,52 @@ object ImagePostProcessor {
                 workingBitmap = filtered
             }
 
-            // 5. Headless OpenGL ES shader grade (3D LUT + Tone Curve + Sharpness + Vignette + Grain)
+            // 5. Optional DSLR Depth Mask generation (in Portrait mode)
+            if (applyPortraitBokeh) {
+                originalForRefocus = workingBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                depthMask = DepthMaskGenerator.generateMask(
+                    context = context,
+                    source = workingBitmap,
+                    focusX = portraitFocusX,
+                    focusY = portraitFocusY
+                )
+            }
+
+            // 6. Headless OpenGL ES shader grade (3D LUT + Lib Patcher + SOOC/8ch HSL + Optical Bokeh)
             val glGraded = OffscreenImageRenderer.render(
                 source = workingBitmap,
                 libPatcher = libPatcher,
                 warmTint = warmTint,
                 shadowOffset = shadowOffset,
                 lut = lut,
-                lutIntensity = lutIntensity
+                lutIntensity = lutIntensity,
+                soocParams = soocParams,
+                soocIntensity = soocIntensity,
+                depthMask = depthMask,
+                aperture = if (applyPortraitBokeh) simulatedAperture else 16f,
+                bokehShape = bokehShape,
+                focusDepth = 0f
             )
             if (glGraded !== workingBitmap) {
                 workingBitmap.recycle()
                 workingBitmap = glGraded
             }
 
-            // 6. Optional Leica / Xiaomi Ultra Watermark Frame
-            outputBitmap = if (enableWatermark) {
-                drawLeicaWatermarkFrame(
+            // 7. Optional Watermark Frame
+            val effectiveFrameMode = when {
+                watermarkFrameMode != WatermarkFrameMode.OFF -> watermarkFrameMode
+                enableWatermark && watermarkStyle == WatermarkStyle.MATTE_BLACK -> WatermarkFrameMode.MATTE_BLACK
+                enableWatermark -> WatermarkFrameMode.WHITE
+                else -> WatermarkFrameMode.OFF
+            }
+            outputBitmap = if (effectiveFrameMode != WatermarkFrameMode.OFF) {
+                drawFrame(
                     src = workingBitmap,
                     exif = sourceExif,
-                    style = watermarkStyle,
+                    mode = effectiveFrameMode,
                     customDeviceLabel = customDeviceLabel,
-                    profileTag = profileName
+                    profileTag = profileName,
+                    simulatedAperture = if (applyPortraitBokeh) simulatedAperture else null
                 )
             } else {
                 workingBitmap
@@ -157,10 +200,12 @@ object ImagePostProcessor {
                     put(MediaStore.Images.Media.RELATIVE_PATH, MediaStoreRepository.ALBUM_PICTURES)
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 } else {
+                    @Suppress("DEPRECATION")
                     val dir = Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_PICTURES
                     ).resolve("LuminaCam")
                     dir.mkdirs()
+                    @Suppress("DEPRECATION")
                     put(MediaStore.Images.Media.DATA, dir.resolve(displayName).absolutePath)
                 }
             }
@@ -181,6 +226,9 @@ object ImagePostProcessor {
                     append(" | LUT: ")
                     append(lut.name)
                 }
+                if (applyPortraitBokeh) {
+                    append(String.format(Locale.US, " | f/%.1f", simulatedAperture))
+                }
                 if (frames.size > 1) {
                     append(" | HDR+ ")
                     append(frames.size)
@@ -190,10 +238,26 @@ object ImagePostProcessor {
             copyExifAttributes(context, uri, sourceExif, outputBitmap.width, outputBitmap.height, noteTag)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val doneValues = ContentValues().apply {
-                    put(MediaStore.Images.Media.IS_PENDING, 0)
-                }
-                context.contentResolver.update(uri, doneValues, null, null)
+                context.contentResolver.update(
+                    uri,
+                    ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                    null,
+                    null
+                )
+            }
+
+            // Save Refocus sidecar so user can tap-to-refocus later inside Gallery
+            if (applyPortraitBokeh && originalForRefocus != null && depthMask != null) {
+                mediaStoreRepository.saveRefocusSidecar(
+                    displayName = displayName,
+                    original = originalForRefocus,
+                    mask = depthMask,
+                    aperture = simulatedAperture,
+                    bokehShape = bokehShape,
+                    focusX = portraitFocusX,
+                    focusY = portraitFocusY,
+                    focusDepth = 0f
+                )
             }
 
             ProcessedCaptureResult(uri = uri, displayName = displayName)
@@ -207,18 +271,42 @@ object ImagePostProcessor {
                 if (workingBitmap != null && !workingBitmap.isRecycled) {
                     workingBitmap.recycle()
                 }
+                if (originalForRefocus != null && !originalForRefocus.isRecycled) {
+                    originalForRefocus.recycle()
+                }
+                if (depthMask != null && !depthMask.isRecycled) {
+                    depthMask.recycle()
+                }
             }
         }
     }
 
-    private fun drawLeicaWatermarkFrame(
+    fun cropToRatio(src: Bitmap, ratio: Float): Bitmap {
+        val w = src.width
+        val h = src.height
+        val current = w.toFloat() / h.toFloat()
+        return if (current > ratio) {
+            val newW = (h * ratio).roundToInt().coerceIn(1, w)
+            val x = (w - newW) / 2
+            Bitmap.createBitmap(src, x, 0, newW, h)
+        } else {
+            val newH = (w / ratio).roundToInt().coerceIn(1, h)
+            val y = (h - newH) / 2
+            Bitmap.createBitmap(src, 0, y, w, newH)
+        }
+    }
+
+    fun drawFrame(
         src: Bitmap,
         exif: ExifInterface?,
-        style: WatermarkStyle,
+        mode: WatermarkFrameMode,
         customDeviceLabel: String,
-        profileTag: String
+        profileTag: String,
+        simulatedAperture: Float? = null
     ): Bitmap {
-        val isDark = style == WatermarkStyle.MATTE_BLACK
+        if (mode == WatermarkFrameMode.OFF) return src
+        val isDark = mode == WatermarkFrameMode.MATTE_BLACK
+        val isShotByLumina = mode == WatermarkFrameMode.SHOT_BY_LUMINA
         val bgColor = if (isDark) "#121214".toColorInt() else Color.WHITE
         val titleColor = if (isDark) "#F7F7F8".toColorInt() else "#111113".toColorInt()
         val subColor = if (isDark) "#9A9AA3".toColorInt() else "#6E6E77".toColorInt()
@@ -226,26 +314,25 @@ object ImagePostProcessor {
 
         val w = src.width
         val h = src.height
-        val sidePad = (w * 0.026f).roundToInt().coerceAtLeast(18)
+        val sidePad = if (isShotByLumina) (w * 0.04f).roundToInt().coerceAtLeast(24) else (w * 0.026f).roundToInt().coerceAtLeast(18)
         val topPad = sidePad
-        val bottomPad = max((h * 0.115f).roundToInt(), 120)
+        val bottomPad = if (isShotByLumina) max((h * 0.13f).roundToInt(), 132) else max((h * 0.115f).roundToInt(), 120)
 
         val framed = createBitmap(w + sidePad * 2, h + topPad + bottomPad)
         val canvas = Canvas(framed)
         canvas.drawColor(bgColor)
         canvas.drawBitmap(src, sidePad.toFloat(), topPad.toFloat(), null)
 
-        val textCenterY = topPad + h + bottomPad * 0.44f
+        val textCenterY = topPad + h + bottomPad * (if (isShotByLumina) 0.48f else 0.44f)
         val leftX = sidePad.toFloat() + w * 0.01f
         val rightX = sidePad.toFloat() + w * 0.99f
 
         val model = customDeviceLabel.trim().ifBlank {
             (exif?.getAttribute(ExifInterface.TAG_MODEL) ?: Build.MODEL).trim()
         }
-        val make = (exif?.getAttribute(ExifInterface.TAG_MAKE) ?: Build.MANUFACTURER)
-            .uppercase(Locale.US)
+        val make = (exif?.getAttribute(ExifInterface.TAG_MAKE) ?: Build.MANUFACTURER).uppercase(Locale.US)
         val focal = exif?.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, Double.NaN)
-        val fNum = exif?.getAttributeDouble(ExifInterface.TAG_F_NUMBER, Double.NaN)
+        val fNum = simulatedAperture?.toDouble() ?: exif?.getAttributeDouble(ExifInterface.TAG_F_NUMBER, Double.NaN)
         val exposure = exif?.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, Double.NaN)
         val iso = exif?.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
         val dateStr = exif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
@@ -253,12 +340,8 @@ object ImagePostProcessor {
             ?: SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.US).format(Date())
 
         val statsParts = buildList {
-            if (focal != null && !focal.isNaN() && focal > 0) {
-                add(String.format(Locale.US, "%.0fmm", focal))
-            }
-            if (fNum != null && !fNum.isNaN() && fNum > 0) {
-                add(String.format(Locale.US, "f/%.1f", fNum))
-            }
+            if (focal != null && !focal.isNaN() && focal > 0) add(String.format(Locale.US, "%.0fmm", focal))
+            if (fNum != null && !fNum.isNaN() && fNum > 0) add(String.format(Locale.US, "f/%.1f", fNum))
             if (exposure != null && !exposure.isNaN() && exposure > 0) {
                 val s = if (exposure >= 0.5) String.format(Locale.US, "%.1fs", exposure)
                 else "1/${(1.0 / exposure).toInt().coerceAtLeast(1)}s"
@@ -281,33 +364,32 @@ object ImagePostProcessor {
             textSize = subSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         }
-        val rightTitlePaint = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightSubPaint = Paint(subPaint).apply { textAlign = Paint.Align.RIGHT }
 
-        // Minimalist Leica-inspired red signature dot next to device title
-        val dotRadius = titleSize * 0.24f
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = "#E02020".toColorInt() }
-        canvas.drawCircle(leftX + dotRadius, textCenterY - dotRadius * 1.15f, dotRadius, dotPaint)
-        canvas.drawText(model, leftX + dotRadius * 3.1f, textCenterY, titlePaint)
-        canvas.drawText(
-            "$make · $profileTag",
-            leftX + dotRadius * 3.1f,
-            textCenterY + subSize * 1.48f,
-            subPaint
-        )
+        if (isShotByLumina) {
+            val centerPaint = Paint(titlePaint).apply { textAlign = Paint.Align.CENTER }
+            val centerSub = Paint(subPaint).apply { textAlign = Paint.Align.CENTER }
+            canvas.drawText("Shot by Lumina  ·  $model", framed.width / 2f, textCenterY, centerPaint)
+            canvas.drawText("$statsLine  ·  $profileTag", framed.width / 2f, textCenterY + subSize * 1.5f, centerSub)
+        } else {
+            val rightTitlePaint = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT }
+            val rightSubPaint = Paint(subPaint).apply { textAlign = Paint.Align.RIGHT }
+            val dotRadius = titleSize * 0.24f
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = "#E02020".toColorInt() }
+            canvas.drawCircle(leftX + dotRadius, textCenterY - dotRadius * 1.15f, dotRadius, dotPaint)
+            canvas.drawText(model, leftX + dotRadius * 3.1f, textCenterY, titlePaint)
+            canvas.drawText("$make · $profileTag", leftX + dotRadius * 3.1f, textCenterY + subSize * 1.48f, subPaint)
 
-        // Subtle vertical divider before EXIF stats
-        val divX = rightX - max(rightTitlePaint.measureText(statsLine), rightSubPaint.measureText(dateStr)) - sidePad * 0.8f
-        if (divX > leftX + w * 0.35f) {
-            val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = dividerColor
-                strokeWidth = (w * 0.002f).coerceAtLeast(2f)
+            val divX = rightX - max(rightTitlePaint.measureText(statsLine), rightSubPaint.measureText(dateStr)) - sidePad * 0.8f
+            if (divX > leftX + w * 0.35f) {
+                val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = dividerColor
+                    strokeWidth = (w * 0.002f).coerceAtLeast(2f)
+                }
+                canvas.drawLine(divX, textCenterY - titleSize * 0.72f, divX, textCenterY + subSize * 1.45f, divPaint)
             }
-            canvas.drawLine(divX, textCenterY - titleSize * 0.72f, divX, textCenterY + subSize * 1.45f, divPaint)
+            canvas.drawText(statsLine, rightX, textCenterY, rightTitlePaint)
+            canvas.drawText(dateStr, rightX, textCenterY + subSize * 1.48f, rightSubPaint)
         }
-
-        canvas.drawText(statsLine, rightX, textCenterY, rightTitlePaint)
-        canvas.drawText(dateStr, rightX, textCenterY + subSize * 1.48f, rightSubPaint)
 
         return framed
     }

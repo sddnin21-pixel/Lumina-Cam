@@ -3,6 +3,7 @@ package com.example.camera
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
@@ -73,6 +74,7 @@ class CameraManager(private val context: Context) {
     private var activeRecording: Recording? = null
     private var activeLivePhotoRecording: Recording? = null
     private var previewSurface: Surface? = null
+    private var lastRawSupport: RawSensorSupport? = null
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -222,12 +224,16 @@ class CameraManager(private val context: Context) {
             else -> AspectRatio.RATIO_4_3
         }
 
-        val capture = ImageCapture.Builder()
+        val captureBuilder = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setTargetRotation(currentTargetRotation)
             .setResolutionSelector(resolutionSelector)
             .setFlashMode(mapFlashMode(flashMode))
-            .build()
+        val c2Extender = androidx.camera.camera2.interop.Camera2Interop.Extender(captureBuilder)
+        if (settings.enableMirrorless && lastRawSupport != null) {
+            RawPipelineHelper.applyMirrorlessOptions(c2Extender, true, lastRawSupport)
+        }
+        val capture = captureBuilder.build()
         imageCapture = capture
 
         val useCaseGroupBuilder = UseCaseGroup.Builder().addUseCase(preview)
@@ -346,7 +352,9 @@ class CameraManager(private val context: Context) {
             supportsNight = supportsNight
         )
 
-        if (mode == CameraMode.PRO && settings.enableRaw && capabilities.supportsRaw) {
+        if (settings.enableMirrorless && capabilities.supportsRaw) {
+            activeBadge = capabilities.rawBitDepthBadge
+        } else if (mode == CameraMode.PRO && settings.enableRaw && capabilities.supportsRaw) {
             activeBadge = "RAW"
         }
 
@@ -388,19 +396,31 @@ class CameraManager(private val context: Context) {
         var isoRange: Range<Int>? = null
         var shutterRange: Range<Long>? = null
         var minFocusDist = 0f
-        var supportsRaw = false
         var supports60fps = false
+        var rawSupport = RawSensorSupport(
+            supportsRaw = false,
+            rawBitDepthBadge = "YUV CLEAN",
+            supportsEdgeOff = false,
+            supportsNoiseOff = false,
+            supportsHiRes = false,
+            isLowRamDevice = false
+        )
 
         runCatching {
             val c2Info = Camera2CameraInfo.from(info)
             isoRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
             shutterRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
             minFocusDist = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-            val caps = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-            supportsRaw = caps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
             val fpsRanges = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             supports60fps = fpsRanges?.any { it.upper >= 60 } == true
+
+            val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            val chars = camMgr?.getCameraCharacteristics(c2Info.cameraId)
+            if (chars != null) {
+                rawSupport = RawPipelineHelper.inspect(context, chars)
+            }
         }
+        lastRawSupport = rawSupport
 
         val videoCaps = runCatching { Recorder.getVideoCapabilities(info) }.getOrNull()
         val supportedQualities = runCatching {
@@ -413,7 +433,11 @@ class CameraManager(private val context: Context) {
             maxZoom = maxZoom,
             hasFlash = hasFlash,
             supportsUltraWide = supportsUltraWide,
-            supportsRaw = supportsRaw,
+            supportsRaw = rawSupport.supportsRaw,
+            rawBitDepthBadge = rawSupport.rawBitDepthBadge,
+            supportsEdgeOff = rawSupport.supportsEdgeOff,
+            supportsNoiseOff = rawSupport.supportsNoiseOff,
+            supportsHiRes = rawSupport.supportsHiRes,
             supportsHdrExtension = supportsHdr,
             supportsBokehExtension = supportsBokeh,
             supportsNightExtension = supportsNight,
@@ -522,6 +546,48 @@ class CameraManager(private val context: Context) {
 
             c2Control.setCaptureRequestOptions(optionsBuilder.build())
         }
+    }
+
+    fun setManualFocusDistance(distance: Float) {
+        val cam = camera ?: return
+        runCatching {
+            val c2Control = Camera2CameraControl.from(cam.cameraControl)
+            val opts = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, distance.coerceAtLeast(0f))
+                .build()
+            c2Control.setCaptureRequestOptions(opts)
+        }
+    }
+
+    fun captureSmallBitmapForAi(onBitmap: (Bitmap?) -> Unit) {
+        val capture = imageCapture ?: run {
+            onBitmap(null)
+            return
+        }
+        capture.takePicture(
+            cameraExecutor,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    val bmp = try {
+                        val buffer = image.planes[0].buffer
+                        val bytes = ByteArray(buffer.remaining())
+                        buffer.get(bytes)
+                        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        image.close()
+                    }
+                    onBitmap(bmp)
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    onBitmap(null)
+                }
+            }
+        )
     }
 
     fun resetProSettings() {

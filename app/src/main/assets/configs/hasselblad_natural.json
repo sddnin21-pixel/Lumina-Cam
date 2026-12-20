@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "hasselblad_natural",
+  "name": "Hasselblad Natural",
+  "subtitle": "Trung thực tuyệt đối, chuyển sắc mượt, màu da chuẩn",
+  "description": "Phù hợp chụp sản phẩm, chân dung ánh sáng tự nhiên và phong cảnh cần dải động rộng chuẩn xác.",
+  "warmTint": 0.0,
+  "linkedFilterId": "original",
+  "linkedSoocId": "natural",
+  "accentHex": "#F5B041",
+  "libPatcher": {
+    "sharpness": 0.16,
+    "contrast": 0.06,
+    "shadowLift": 0.16,
+    "highlightRolloff": 0.44,
+    "saturation": -0.02,
+    "vibrance": 0.06,
+    "temperatureBias": 0.0,
+    "tintBias": 0.0,
+    "vignette": 0.06,
+    "grain": 0.0,
+    "hdrFrames": 3
+  }
+}

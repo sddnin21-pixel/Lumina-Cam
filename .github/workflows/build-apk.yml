@@ -19,6 +19,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Python & generate 3D LUT .cube assets
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install numpy & run LUT generator
+        run: |
+          python3 -m pip install --upgrade pip numpy
+          python3 scripts/generate_luts.py --verify
+
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then

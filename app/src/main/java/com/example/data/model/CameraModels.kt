@@ -5,6 +5,12 @@ import android.util.Range
 import androidx.annotation.StringRes
 import com.example.R
 
+enum class MainTab(val label: String) {
+    CAMERA("Máy ảnh"),
+    GALLERY("Thư viện"),
+    SETTINGS("Của tôi")
+}
+
 enum class CameraMode(@StringRes val labelRes: Int) {
     PRO(R.string.mode_pro),
     PHOTO(R.string.mode_photo),
@@ -47,6 +53,17 @@ enum class HdrMode(val label: String, val frameCount: Int) {
 enum class WatermarkStyle(@StringRes val labelRes: Int) {
     WHITE(R.string.watermark_white),
     MATTE_BLACK(R.string.watermark_matte_black)
+}
+
+enum class BokehShape(val label: String) {
+    CIRCULAR("Tròn"),
+    OCTAGON("Bát giác"),
+    SWIRLY("Xoáy nhẹ")
+}
+
+enum class VideoCodecOption(val label: String) {
+    H264("H.264"),
+    HEVC("HEVC")
 }
 
 enum class PeakingColor(val label: String, val rgb: Triple<Float, Float, Float>) {
@@ -103,12 +120,52 @@ enum class ProControlTab {
     NONE, EV, ISO, SHUTTER, WB, MF
 }
 
+enum class AiFramingStage {
+    OFF,
+    ANALYZING,
+    GUIDING,
+    LOCKED_ZOOM,
+    SUGGESTION
+}
+
+data class AiFramingState(
+    val stage: AiFramingStage = AiFramingStage.OFF,
+    val advice: AiSceneAdvice? = null,
+    val targetOffsetX: Float = 0f,
+    val targetOffsetY: Float = 0f,
+    val isAligned: Boolean = false,
+    val previousSoocId: String? = null,
+    val errorText: String? = null
+)
+
+data class RackFocusState(
+    val pointA: Float? = null,
+    val pointB: Float? = null,
+    val durationSec: Int = 2,
+    val isPulling: Boolean = false,
+    val activeTarget: String? = null
+)
+
+data class RefocusSidecarMeta(
+    val originalPath: String,
+    val maskPath: String,
+    val aperture: Float,
+    val bokehShape: BokehShape,
+    val focusX: Float,
+    val focusY: Float,
+    val focusDepth: Float // 0 = foreground, 1 = background
+)
+
 data class CameraCapabilities(
     val minZoom: Float = 1f,
     val maxZoom: Float = 4f,
     val hasFlash: Boolean = false,
     val supportsUltraWide: Boolean = false,
     val supportsRaw: Boolean = false,
+    val rawBitDepthBadge: String = "YUV CLEAN",
+    val supportsEdgeOff: Boolean = false,
+    val supportsNoiseOff: Boolean = false,
+    val supportsHiRes: Boolean = false,
     val supportsHdrExtension: Boolean = false,
     val supportsBokehExtension: Boolean = false,
     val supportsNightExtension: Boolean = false,
@@ -131,7 +188,7 @@ data class ProSettings(
     val focusDistance: Float = 0f,
     val whiteBalance: WhiteBalancePreset = WhiteBalancePreset.AUTO,
     val wbKelvin: Int = 5500,
-    val wbTint: Float = 0f, // -1f..1f
+    val wbTint: Float = 0f,
     val evIndex: Int = 0
 ) {
     val isFullyAuto: Boolean
@@ -145,13 +202,19 @@ data class CameraSettings(
     val showHorizonLevel: Boolean = true,
     val enableWatermark: Boolean = false,
     val watermarkStyle: WatermarkStyle = WatermarkStyle.WHITE,
+    val watermarkFrameMode: WatermarkFrameMode = WatermarkFrameMode.OFF,
     val customDeviceLabel: String = "",
     val showHistogram: Boolean = true,
+    val showVuMeter: Boolean = true,
     val shutterSound: Boolean = true,
+    val hapticEnabled: Boolean = true,
     val mirrorSelfie: Boolean = true,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val videoFps: VideoFpsOption = VideoFpsOption.FPS_30,
+    val videoCodec: VideoCodecOption = VideoCodecOption.H264,
     val enableRaw: Boolean = false,
+    val enableMirrorless: Boolean = false,
+    val enableHiRes: Boolean = false,
     val defaultFilterId: String = "original",
     val defaultFilterIntensity: Float = 1f,
     // GCam & Blackmagic upgrades
@@ -168,15 +231,20 @@ data class CameraSettings(
     val frameGuideOpacity: Float = 0.55f,
     val anamorphicFactor: AnamorphicFactor = AnamorphicFactor.X1_0,
     val shutterDisplayMode: ShutterDisplayMode = ShutterDisplayMode.ANGLE,
-    val enableLivePhoto: Boolean = false
+    val enableLivePhoto: Boolean = false,
+    // Stage 2: SOOC & DSLR Bokeh
+    val activeSoocId: String = "natural",
+    val soocIntensity: Float = 1f,
+    val simulatedAperture: Float = 2.8f,
+    val bokehShape: BokehShape = BokehShape.CIRCULAR
 )
 
 data class FocusReticleState(
     val xFraction: Float,
     val yFraction: Float,
     val isLocked: Boolean = false,
-    val evOffset: Float = 0f, // -1f..1f (Right slider: Brightness / EV)
-    val shadowOffset: Float = 0f, // -0.5f..1f (Left slider: Shadows Lift)
+    val evOffset: Float = 0f,
+    val shadowOffset: Float = 0f,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -190,7 +258,8 @@ data class MediaItem(
     val durationMs: Long = 0L,
     val width: Int = 0,
     val height: Int = 0,
-    val isVideo: Boolean = false
+    val isVideo: Boolean = false,
+    val hasRefocusData: Boolean = false
 )
 
 data class ExifMetadata(
@@ -208,6 +277,7 @@ data class ExifMetadata(
 )
 
 data class CameraUiState(
+    val activeTab: MainTab = MainTab.CAMERA,
     val currentMode: CameraMode = CameraMode.PHOTO,
     val isFrontCamera: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
@@ -239,8 +309,10 @@ data class CameraUiState(
     val histogramBins: List<Float> = emptyList(),
     val deviceRotationDeg: Int = 0,
     val rollAngleDeg: Float = 0f,
+    val pitchAngleDeg: Float = 0f,
     val isLevelAligned: Boolean = false,
     // GCam Mod China state
+    val builtInProfiles: List<GCamConfigProfile> = GCamPresets.ALL,
     val customProfiles: List<GCamConfigProfile> = emptyList(),
     val libPatcher: LibPatcherParams = GCamPresets.ALL.first().libPatcher,
     val activeProfileWarmTint: Float = GCamPresets.ALL.first().warmTint,
@@ -255,9 +327,32 @@ data class CameraUiState(
     val showCinemaAssistSheet: Boolean = false,
     val showSlateDialog: Boolean = false,
     val slate: SlateMetadata = SlateMetadata(),
+    val rackFocus: RackFocusState = RackFocusState(),
     val audioLeftDb: Float = -40f,
     val audioRightDb: Float = -40f,
     val audioPeakDb: Float = -40f,
     val storageFreeGb: Float = 0f,
-    val storageEstMinutes: Int = 0
+    val storageEstMinutes: Int = 0,
+    // Stage 2: Doka AI Framing, Film Canister & SOOC
+    val aiFraming: AiFramingState = AiFramingState(),
+    val customSoocRecipes: List<SoocPreset> = emptyList(),
+    val activeSoocParams: SoocParams = SoocPresets.ALL.first().params,
+    val showSoocSheet: Boolean = false,
+    val showFilmStripQuick: Boolean = false,
+    val portraitFocusX: Float = 0.5f,
+    val portraitFocusY: Float = 0.45f,
+    // Stage 3: Settings & BYOK AI
+    val aiConfig: AiConfig = AiConfig(),
+    val hasApiKey: Boolean = false,
+    val apiKeyMasked: String = "",
+    val showAiConfigSheet: Boolean = false,
+    val aiTestInProgress: Boolean = false,
+    val aiTestResult: AiTestResult? = null,
+    val aiFetchedModels: List<AiModelInfo> = emptyList(),
+    val aiFetchingModels: Boolean = false,
+    val aiModelsError: String? = null,
+    val galleryCritique: AiPhotoCritique? = null,
+    val galleryCritiqueLoading: Boolean = false,
+    val galleryCritiqueError: String? = null,
+    val cacheSizeBytes: Long = 0L
 )

@@ -35,3 +35,8 @@ val TextSecondary = Color(0xFFA8A8B3)
 val TextTertiary = Color(0xFF6E6E77)
 val GridLineColor = Color(0x59FFFFFF) // ~35% white
 val ScrimOverlay = Color(0x99000000)
+
+// Semantic ink aliases for Dark Luxury surfaces
+val InkPrimary = TextPrimary
+val InkSecondary = TextSecondary
+

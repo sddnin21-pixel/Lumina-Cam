@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "kodak_portra_400",
+  "name": "Kodak Portra 400",
+  "subtitle": "Chân dung ngược sáng/nắng chiều, da mịn ấm, tương phản thấp êm",
+  "description": "Phù hợp chụp chân dung người, ngược sáng hoàng hôn hoặc trong nhà ánh sáng cửa sổ.",
+  "warmTint": 0.09,
+  "linkedFilterId": "warm_film",
+  "linkedSoocId": "portrait",
+  "accentHex": "#E8B87D",
+  "libPatcher": {
+    "sharpness": 0.14,
+    "contrast": -0.04,
+    "shadowLift": 0.22,
+    "highlightRolloff": 0.50,
+    "saturation": -0.04,
+    "vibrance": 0.10,
+    "temperatureBias": 0.09,
+    "tintBias": 0.02,
+    "vignette": 0.08,
+    "grain": 0.12,
+    "hdrFrames": 3
+  }
+}

@@ -1,6 +1,7 @@
 package com.example.ui.camera
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Environment
@@ -8,9 +9,16 @@ import android.os.StatFs
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.LuminaCamApp
+import com.example.ai.CompositionAnalyzer
+import com.example.ai.OpenAiCompatibleAdvisorProvider
 import com.example.camera.ImagePostProcessor
+import com.example.data.model.AiConfig
+import com.example.data.model.AiConnectionState
+import com.example.data.model.AiFramingStage
+import com.example.data.model.AiFramingState
 import com.example.data.model.AnamorphicFactor
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.BokehShape
 import com.example.data.model.CameraCapabilities
 import com.example.data.model.CameraMode
 import com.example.data.model.CameraUiState
@@ -24,17 +32,25 @@ import com.example.data.model.GCamPresets
 import com.example.data.model.GridMode
 import com.example.data.model.HdrMode
 import com.example.data.model.LibPatcherParams
+import com.example.data.model.MainTab
 import com.example.data.model.MediaItem
 import com.example.data.model.PeakingColor
 import com.example.data.model.ProControlTab
 import com.example.data.model.ProSettings
+import com.example.data.model.RefocusSidecarMeta
 import com.example.data.model.ShutterDisplayMode
 import com.example.data.model.SlateMetadata
+import com.example.data.model.SoocParams
+import com.example.data.model.SoocPreset
+import com.example.data.model.SoocPresets
 import com.example.data.model.TimerOption
+import com.example.data.model.VideoCodecOption
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoQualityOption
+import com.example.data.model.WatermarkFrameMode
 import com.example.data.model.WatermarkStyle
 import com.example.data.model.WhiteBalancePreset
+import com.example.gl.OffscreenImageRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +61,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -52,6 +69,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val settingsRepo = app.settingsRepository
     private val mediaRepo = app.mediaStoreRepository
     private val configRepo = app.configProfileRepository
+    private val aiSettingsRepo = app.aiSettingsRepository
+    private val aiProvider = OpenAiCompatibleAdvisorProvider()
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -61,6 +80,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var livePhotoJob: Job? = null
     private var bannerJob: Job? = null
     private var reticleClearJob: Job? = null
+    private var aiFramingJob: Job? = null
+    private var lastAiCallMs: Long = 0L
 
     private val actionSound: MediaActionSound? = runCatching {
         MediaActionSound().apply {
@@ -73,29 +94,70 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             val initial = settingsRepo.settingsFlow.first()
+            val builtIns = configRepo.loadBuiltInProfilesFromAssets()
             val customs = configRepo.loadCustomProfiles()
-            val activeProfile = GCamPresets.findById(initial.activeProfileId, customs)
+            val customRecipes = configRepo.loadCustomSoocRecipes()
+            val activeProfile = GCamPresets.findById(initial.activeProfileId, customs, builtIns)
+            val activeSooc = SoocPresets.findById(initial.activeSoocId, customRecipes)
             val customLuts = configRepo.loadCustomLutList()
             val lutData = configRepo.resolveLutData(initial.activeLutId)
+            val aiCfg = aiSettingsRepo.configFlow.first()
+            val cacheBytes = configRepo.getCacheSizeBytes()
 
             _uiState.update {
                 it.copy(
                     settings = initial,
                     activeFilterId = initial.defaultFilterId,
                     filterIntensity = initial.defaultFilterIntensity,
+                    builtInProfiles = builtIns,
                     customProfiles = customs,
+                    customSoocRecipes = customRecipes,
+                    activeSoocParams = activeSooc.params,
                     libPatcher = activeProfile.libPatcher,
                     activeProfileWarmTint = activeProfile.warmTint,
                     customLuts = customLuts,
-                    activeLutData = lutData
+                    activeLutData = lutData,
+                    aiConfig = aiCfg,
+                    hasApiKey = aiSettingsRepo.hasApiKey(),
+                    apiKeyMasked = aiSettingsRepo.getMaskedApiKey(),
+                    cacheSizeBytes = cacheBytes
                 )
             }
-            settingsRepo.settingsFlow.collect { latest ->
-                _uiState.update { it.copy(settings = latest) }
+            launch {
+                settingsRepo.settingsFlow.collect { latest ->
+                    _uiState.update { it.copy(settings = latest) }
+                }
+            }
+            launch {
+                aiSettingsRepo.configFlow.collect { latestAi ->
+                    _uiState.update { it.copy(aiConfig = latestAi) }
+                }
             }
         }
         refreshGallery()
         refreshStorageInfo()
+    }
+
+    // ---- Navigation ----
+    fun selectMainTab(tab: MainTab) {
+        _uiState.update { it.copy(activeTab = tab) }
+        if (tab == MainTab.GALLERY) refreshGallery()
+        if (tab == MainTab.SETTINGS) refreshCacheSize()
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch {
+            val size = configRepo.getCacheSizeBytes()
+            _uiState.update { it.copy(cacheSizeBytes = size) }
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch {
+            val remaining = configRepo.clearCache()
+            _uiState.update { it.copy(cacheSizeBytes = remaining) }
+            showBanner("Đã dọn sạch bộ nhớ đệm tạm")
+        }
     }
 
     fun refreshGallery() {
@@ -104,6 +166,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(galleryItems = items, latestMedia = items.firstOrNull())
             }
+        }
+    }
+
+    fun importGalleryPhoto(uri: Uri) {
+        viewModelScope.launch {
+            mediaRepo.importImageToGallery(uri).fold(
+                onSuccess = {
+                    refreshGallery()
+                    showBanner("Đã nhập ảnh vào thư viện Lumina Cam")
+                },
+                onFailure = { e -> showBanner("Lỗi nhập ảnh: ${e.localizedMessage}") }
+            )
         }
     }
 
@@ -129,6 +203,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 currentMode = mode,
                 activeProTab = ProControlTab.NONE,
                 showFilterStrip = false,
+                showFilmStripQuick = false,
                 showZoomDial = false,
                 focusReticle = null
             )
@@ -204,13 +279,34 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleZoomDial() {
         _uiState.update {
-            it.copy(showZoomDial = !it.showZoomDial, showFilterStrip = false, activeProTab = ProControlTab.NONE)
+            it.copy(
+                showZoomDial = !it.showZoomDial,
+                showFilterStrip = false,
+                showFilmStripQuick = false,
+                activeProTab = ProControlTab.NONE
+            )
         }
     }
 
     fun toggleFilterStrip() {
         _uiState.update {
-            it.copy(showFilterStrip = !it.showFilterStrip, showZoomDial = false, activeProTab = ProControlTab.NONE)
+            it.copy(
+                showFilterStrip = !it.showFilterStrip,
+                showFilmStripQuick = false,
+                showZoomDial = false,
+                activeProTab = ProControlTab.NONE
+            )
+        }
+    }
+
+    fun toggleFilmStripQuick() {
+        _uiState.update {
+            it.copy(
+                showFilmStripQuick = !it.showFilmStripQuick,
+                showFilterStrip = false,
+                showZoomDial = false,
+                activeProTab = ProControlTab.NONE
+            )
         }
     }
 
@@ -228,9 +324,377 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.updateDefaultFilter(state.activeFilterId, state.filterIntensity) }
     }
 
-    // Pro controls
+    // ---- SOOC / Film Canister ----
+    fun toggleSoocSheet(show: Boolean) = _uiState.update { it.copy(showSoocSheet = show) }
+
+    fun selectSoocPreset(preset: SoocPreset) {
+        _uiState.update { it.copy(activeSoocParams = preset.params) }
+        viewModelScope.launch { settingsRepo.updateActiveSoocId(preset.id) }
+        showBanner("Cuộn phim: ${preset.name}")
+    }
+
+    fun updateSoocIntensity(intensity: Float) {
+        val c = intensity.coerceIn(0f, 1f)
+        viewModelScope.launch { settingsRepo.updateSoocIntensity(c) }
+    }
+
+    fun updateSoocParams(params: SoocParams) {
+        _uiState.update { it.copy(activeSoocParams = params.clamped()) }
+    }
+
+    fun saveCustomSoocRecipe(name: String) {
+        val current = _uiState.value.activeSoocParams
+        val id = "recipe_${System.currentTimeMillis()}"
+        val recipe = SoocPreset(
+            id = id,
+            name = name.uppercase(),
+            shortCode = name.take(3).uppercase(),
+            category = com.example.data.model.SoocCategory.FILM,
+            canisterColor = androidx.compose.ui.graphics.Color(0xFFFF9F0A),
+            description = "Công thức SOOC tự lưu",
+            params = current,
+            isCustom = true
+        )
+        viewModelScope.launch {
+            configRepo.saveCustomSoocRecipe(recipe).fold(
+                onSuccess = {
+                    val list = configRepo.loadCustomSoocRecipes()
+                    settingsRepo.updateActiveSoocId(recipe.id)
+                    _uiState.update { it.copy(customSoocRecipes = list) }
+                    showBanner("Đã lưu công thức: ${recipe.name}")
+                },
+                onFailure = { e -> showBanner("Lỗi lưu công thức: ${e.localizedMessage}") }
+            )
+        }
+    }
+
+    fun applySoocToGalleryPhoto(item: MediaItem) {
+        viewModelScope.launch {
+            val src = mediaRepo.loadBitmapFromUri(item.uri, maxDim = 2048) ?: run {
+                showBanner("Không tải được ảnh gốc")
+                return@launch
+            }
+            val state = _uiState.value
+            val graded = withContext(Dispatchers.Default) {
+                OffscreenImageRenderer.render(
+                    source = src,
+                    libPatcher = state.libPatcher,
+                    warmTint = state.activeProfileWarmTint,
+                    lut = state.activeLutData,
+                    lutIntensity = state.settings.lutIntensity,
+                    soocParams = state.activeSoocParams,
+                    soocIntensity = state.settings.soocIntensity
+                )
+            }
+            val cropped = state.activeSoocParams.crop.ratio?.let { ImagePostProcessor.cropToRatio(graded, it) } ?: graded
+            val framed = if (state.activeSoocParams.frameMode != WatermarkFrameMode.OFF) {
+                ImagePostProcessor.drawFrame(
+                    src = cropped,
+                    exif = null,
+                    mode = state.activeSoocParams.frameMode,
+                    customDeviceLabel = state.settings.customDeviceLabel,
+                    profileTag = state.settings.activeSoocId.uppercase()
+                )
+            } else cropped
+            mediaRepo.saveEditedBitmap(framed, "LUMINA_SOOC", "SOOC: ${state.settings.activeSoocId}").fold(
+                onSuccess = {
+                    refreshGallery()
+                    showBanner("Đã lưu bản sao chỉnh màu SOOC")
+                },
+                onFailure = { e -> showBanner("Lỗi lưu ảnh: ${e.localizedMessage}") }
+            )
+            if (framed !== cropped) framed.recycle()
+            if (cropped !== graded) cropped.recycle()
+            if (graded !== src) graded.recycle()
+            src.recycle()
+        }
+    }
+
+    // ---- DSLR Bokeh & Refocus ----
+    fun setSimulatedAperture(aperture: Float) {
+        viewModelScope.launch { settingsRepo.updateSimulatedAperture(aperture.coerceIn(1.4f, 16f)) }
+    }
+
+    fun setBokehShape(shape: BokehShape) {
+        viewModelScope.launch { settingsRepo.updateBokehShape(shape) }
+    }
+
+    fun setPortraitFocusPoint(xf: Float, yf: Float) {
+        _uiState.update { it.copy(portraitFocusX = xf.coerceIn(0f, 1f), portraitFocusY = yf.coerceIn(0f, 1f)) }
+    }
+
+    suspend fun loadRefocusMeta(item: MediaItem): RefocusSidecarMeta? =
+        mediaRepo.loadRefocusSidecar(item.displayName)
+
+    fun saveRefocusCopy(bitmap: Bitmap) {
+        viewModelScope.launch {
+            mediaRepo.saveEditedBitmap(bitmap, "LUMINA_REFOCUS", "Refocus Edit").fold(
+                onSuccess = {
+                    refreshGallery()
+                    showBanner("Đã lưu bản sao xóa phông mới")
+                },
+                onFailure = { e -> showBanner("Lỗi lưu bản sao: ${e.localizedMessage}") }
+            )
+            bitmap.recycle()
+        }
+    }
+
+    fun overwriteWithRefocus(item: MediaItem, bitmap: Bitmap) {
+        viewModelScope.launch {
+            mediaRepo.overwriteBitmap(item.uri, bitmap).fold(
+                onSuccess = {
+                    refreshGallery()
+                    showBanner("Đã cập nhật nét ảnh")
+                },
+                onFailure = { e -> showBanner("Lỗi ghi đè: ${e.localizedMessage}") }
+            )
+            bitmap.recycle()
+        }
+    }
+
+    // ---- Rack Focus A ↔ B ----
+    fun markRackPointA() {
+        val dist = _uiState.value.proSettings.focusDistance
+        _uiState.update { it.copy(rackFocus = it.rackFocus.copy(pointA = dist)) }
+        showBanner("Đã đánh dấu điểm nét A")
+    }
+
+    fun markRackPointB() {
+        val dist = _uiState.value.proSettings.focusDistance
+        _uiState.update { it.copy(rackFocus = it.rackFocus.copy(pointB = dist)) }
+        showBanner("Đã đánh dấu điểm nét B")
+    }
+
+    fun cycleRackDuration() {
+        _uiState.update { state ->
+            val next = when (state.rackFocus.durationSec) {
+                1 -> 2
+                2 -> 3
+                else -> 1
+            }
+            state.copy(rackFocus = state.rackFocus.copy(durationSec = next))
+        }
+    }
+
+    fun setRackFocusProgress(isPulling: Boolean, target: String?) {
+        _uiState.update { it.copy(rackFocus = it.rackFocus.copy(isPulling = isPulling, activeTarget = target)) }
+    }
+
+    // ---- Doka AI Framing (4 stages w/ cooldown & cancellation) ----
+    fun toggleAiFraming(captureSmallFrame: ((Bitmap?) -> Unit) -> Unit) {
+        val current = _uiState.value.aiFraming.stage
+        if (current != AiFramingStage.OFF) {
+            stopAiFraming()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastAiCallMs < 6000L) {
+            showBanner("Đợi vài giây trước khi phân tích lại bố cục")
+            return
+        }
+        lastAiCallMs = now
+        aiFramingJob?.cancel()
+        _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.ANALYZING)) }
+
+        aiFramingJob = viewModelScope.launch {
+            captureSmallFrame { bmp ->
+                if (bmp == null) {
+                    _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.OFF)) }
+                    showBanner("Chưa lấy được khung hình phân tích")
+                    return@captureSmallFrame
+                }
+                aiFramingJob = viewModelScope.launch {
+                    try {
+                        val state = _uiState.value
+                        val useCloud = state.aiConfig.onlineEnabled &&
+                            (state.aiConfig.connectionState == AiConnectionState.CONNECTED ||
+                                state.aiConfig.connectionState == AiConnectionState.SLOW) &&
+                            state.hasApiKey
+                        val advice = if (useCloud) {
+                            val key = aiSettingsRepo.readApiKey().orEmpty()
+                            aiProvider.analyzeFrame(bmp, state.aiConfig, key)
+                                .getOrElse {
+                                    CompositionAnalyzer.analyzeOffline(bmp, state.rollAngleDeg, state.pitchAngleDeg)
+                                }
+                        } else {
+                            CompositionAnalyzer.analyzeOffline(bmp, state.rollAngleDeg, state.pitchAngleDeg)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                aiFraming = AiFramingState(
+                                    stage = AiFramingStage.GUIDING,
+                                    advice = advice,
+                                    targetOffsetX = advice.targetOffsetX,
+                                    targetOffsetY = advice.targetOffsetY,
+                                    isAligned = false
+                                )
+                            )
+                        }
+                        // Hold Target Ring briefly, then advance to Zoom Lock -> Preset Suggestion
+                        delay(3200L)
+                        _uiState.update { st ->
+                            if (st.aiFraming.stage == AiFramingStage.GUIDING) {
+                                st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.LOCKED_ZOOM))
+                            } else st
+                        }
+                        delay(2600L)
+                        _uiState.update { st ->
+                            if (st.aiFraming.stage == AiFramingStage.LOCKED_ZOOM) {
+                                st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.SUGGESTION))
+                            } else st
+                        }
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                }
+            }
+        }
+    }
+
+    fun applyAiSuggestedPreset(presetId: String) {
+        val currentId = _uiState.value.settings.activeSoocId
+        val target = SoocPresets.findById(presetId, _uiState.value.customSoocRecipes)
+        _uiState.update {
+            it.copy(
+                activeSoocParams = target.params,
+                aiFraming = it.aiFraming.copy(previousSoocId = currentId)
+            )
+        }
+        viewModelScope.launch { settingsRepo.updateActiveSoocId(target.id) }
+        showBanner("Đã áp dụng gợi ý AI: ${target.name}")
+    }
+
+    fun undoAiSuggestedPreset() {
+        val prevId = _uiState.value.aiFraming.previousSoocId ?: return
+        val prev = SoocPresets.findById(prevId, _uiState.value.customSoocRecipes)
+        _uiState.update {
+            it.copy(
+                activeSoocParams = prev.params,
+                aiFraming = it.aiFraming.copy(previousSoocId = null)
+            )
+        }
+        viewModelScope.launch { settingsRepo.updateActiveSoocId(prev.id) }
+        showBanner("Đã hoàn tác về ${prev.name}")
+    }
+
+    fun stopAiFraming() {
+        aiFramingJob?.cancel()
+        aiFramingJob = null
+        _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.OFF)) }
+    }
+
+    // ---- BYOK AI Config & Gallery Critique ----
+    fun toggleAiConfigSheet(show: Boolean) = _uiState.update { it.copy(showAiConfigSheet = show) }
+
+    fun setAiEnabled(enabled: Boolean) {
+        viewModelScope.launch { aiSettingsRepo.updateEnabled(enabled) }
+    }
+
+    fun saveAiConfig(config: AiConfig, newApiKey: String?) {
+        viewModelScope.launch {
+            if (!newApiKey.isNullOrBlank()) {
+                aiSettingsRepo.saveApiKey(newApiKey.trim())
+            }
+            aiSettingsRepo.saveConfig(config)
+            _uiState.update {
+                it.copy(
+                    aiConfig = config,
+                    hasApiKey = aiSettingsRepo.hasApiKey(),
+                    apiKeyMasked = aiSettingsRepo.getMaskedApiKey(),
+                    showAiConfigSheet = false
+                )
+            }
+            showBanner("Đã lưu cấu hình AI (Key mã hóa Keystore)")
+        }
+    }
+
+    fun deleteAiApiKey() {
+        viewModelScope.launch {
+            aiSettingsRepo.clearApiKey()
+            _uiState.update { it.copy(hasApiKey = false, apiKeyMasked = "") }
+            showBanner("Đã xóa API Key khỏi thiết bị")
+        }
+    }
+
+    fun fetchAiModels(draft: AiConfig, pendingKey: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(aiFetchingModels = true, aiModelsError = null) }
+            val key = pendingKey?.takeIf { it.isNotBlank() } ?: aiSettingsRepo.readApiKey().orEmpty()
+            aiProvider.fetchModels(draft, key).fold(
+                onSuccess = { models ->
+                    _uiState.update { it.copy(aiFetchedModels = models, aiFetchingModels = false) }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(aiFetchingModels = false, aiModelsError = e.localizedMessage) }
+                }
+            )
+        }
+    }
+
+    fun runAiVisionTest(draft: AiConfig, pendingKey: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(aiTestInProgress = true, aiTestResult = null) }
+            val key = pendingKey?.takeIf { it.isNotBlank() } ?: aiSettingsRepo.readApiKey().orEmpty()
+            val result = aiProvider.testConnectionAndVision(draft, key)
+            aiSettingsRepo.updateConnectionResult(
+                ok = result.ok,
+                latencyMs = result.latencyMs,
+                supportsResponseFormat = result.supportsResponseFormat,
+                useMaxCompletionTokens = result.useMaxCompletionTokens,
+                errorSummary = result.errorSummary
+            )
+            _uiState.update {
+                it.copy(
+                    aiTestInProgress = false,
+                    aiTestResult = result,
+                    aiConfig = draft.copy(
+                        lastTestedOk = result.ok,
+                        lastLatencyMs = result.latencyMs,
+                        supportsResponseFormat = result.supportsResponseFormat,
+                        useMaxCompletionTokens = result.useMaxCompletionTokens,
+                        lastError = result.errorSummary
+                    )
+                )
+            }
+        }
+    }
+
+    fun requestGalleryCritique(item: MediaItem) {
+        val state = _uiState.value
+        if (!state.aiConfig.onlineEnabled || (!state.hasApiKey && !state.aiConfig.noKeyRequired)) {
+            showBanner("Hãy cấu hình & bật AI BYOK trong Của tôi trước")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(galleryCritiqueLoading = true, galleryCritiqueError = null, galleryCritique = null) }
+            val bmp = mediaRepo.loadBitmapFromUri(item.uri, maxDim = 1024)
+            if (bmp == null) {
+                _uiState.update { it.copy(galleryCritiqueLoading = false, galleryCritiqueError = "Không đọc được ảnh") }
+                return@launch
+            }
+            try {
+                val key = aiSettingsRepo.readApiKey().orEmpty()
+                aiProvider.critiquePhoto(bmp, state.aiConfig, key).fold(
+                    onSuccess = { critique ->
+                        _uiState.update { it.copy(galleryCritique = critique, galleryCritiqueLoading = false) }
+                    },
+                    onFailure = { e ->
+                        _uiState.update { it.copy(galleryCritiqueLoading = false, galleryCritiqueError = e.localizedMessage) }
+                    }
+                )
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+    }
+
+    fun dismissGalleryCritique() {
+        _uiState.update { it.copy(galleryCritique = null, galleryCritiqueError = null) }
+    }
+
+    // ---- Pro controls ----
     fun selectProTab(tab: ProControlTab) {
-        _uiState.update { it.copy(activeProTab = tab, showFilterStrip = false, showZoomDial = false) }
+        _uiState.update { it.copy(activeProTab = tab, showFilterStrip = false, showFilmStripQuick = false, showZoomDial = false) }
     }
 
     fun updateEvIndex(evIndex: Int) {
@@ -263,21 +727,24 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // GCam Profile & Lib Patcher
+    // ---- GCam Profile & Lib Patcher ----
     fun toggleConfigSheet(show: Boolean) = _uiState.update { it.copy(showConfigSheet = show) }
     fun toggleLibPatcherSheet(show: Boolean) = _uiState.update { it.copy(showLibPatcherSheet = show) }
 
     fun selectConfigProfile(profile: GCamConfigProfile) {
+        val sooc = SoocPresets.findById(profile.linkedSoocId, _uiState.value.customSoocRecipes)
         _uiState.update {
             it.copy(
                 libPatcher = profile.libPatcher,
                 activeProfileWarmTint = profile.warmTint,
                 activeFilterId = profile.linkedFilterId,
+                activeSoocParams = sooc.params,
                 showConfigSheet = false
             )
         }
         viewModelScope.launch {
             settingsRepo.updateActiveProfileId(profile.id)
+            settingsRepo.updateActiveSoocId(sooc.id)
             settingsRepo.updateDefaultFilter(profile.linkedFilterId, _uiState.value.filterIntensity)
         }
         showBanner("Profile: ${profile.name}")
@@ -288,7 +755,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetLibPatcher() {
-        val current = GCamPresets.findById(_uiState.value.settings.activeProfileId, _uiState.value.customProfiles)
+        val current = GCamPresets.findById(
+            _uiState.value.settings.activeProfileId,
+            _uiState.value.customProfiles,
+            _uiState.value.builtInProfiles
+        )
         _uiState.update { it.copy(libPatcher = current.libPatcher, activeProfileWarmTint = current.warmTint) }
     }
 
@@ -307,7 +778,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun exportCurrentProfileJson(uri: Uri) {
         viewModelScope.launch {
-            val base = GCamPresets.findById(_uiState.value.settings.activeProfileId, _uiState.value.customProfiles)
+            val base = GCamPresets.findById(
+                _uiState.value.settings.activeProfileId,
+                _uiState.value.customProfiles,
+                _uiState.value.builtInProfiles
+            )
             val snapshot = base.copy(
                 libPatcher = _uiState.value.libPatcher,
                 warmTint = _uiState.value.activeProfileWarmTint
@@ -319,7 +794,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Blackmagic Cinema LUT / Assist / Slate / Audio
+    // ---- Blackmagic Cinema LUT / Assist / Slate / Audio ----
     fun toggleLutSheet(show: Boolean) = _uiState.update { it.copy(showLutSheet = show) }
     fun toggleCinemaAssistSheet(show: Boolean) = _uiState.update { it.copy(showCinemaAssistSheet = show) }
     fun toggleSlateDialog(show: Boolean) = _uiState.update { it.copy(showSlateDialog = show) }
@@ -334,8 +809,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setLutIntensity(intensity: Float) {
-        val clamped = intensity.coerceIn(0f, 1f)
-        viewModelScope.launch { settingsRepo.updateLutIntensity(clamped) }
+        viewModelScope.launch { settingsRepo.updateLutIntensity(intensity.coerceIn(0f, 1f)) }
     }
 
     fun importCubeLut(uri: Uri, name: String) {
@@ -379,7 +853,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setFrameGuideOpacity(opacity: Float) = viewModelScope.launch { settingsRepo.updateFrameGuideOpacity(opacity) }
     fun setAnamorphicFactor(factor: AnamorphicFactor) = viewModelScope.launch { settingsRepo.updateAnamorphicFactor(factor) }
     fun setWatermarkStyle(style: WatermarkStyle) = viewModelScope.launch { settingsRepo.updateWatermarkStyle(style) }
+    fun setWatermarkFrameMode(mode: WatermarkFrameMode) = viewModelScope.launch { settingsRepo.updateWatermarkFrameMode(mode) }
     fun setCustomDeviceLabel(label: String) = viewModelScope.launch { settingsRepo.updateCustomDeviceLabel(label) }
+    fun setMirrorlessEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateMirrorless(enabled) }
+    fun setHiResEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateHiRes(enabled) }
+    fun setVideoCodec(codec: VideoCodecOption) = viewModelScope.launch { settingsRepo.updateVideoCodec(codec) }
+    fun setVuMeterEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateVuMeter(enabled) }
+    fun setHapticEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateHapticEnabled(enabled) }
 
     fun updateCapabilities(capabilities: CameraCapabilities, badge: String?, fallbackMessage: String?) {
         _uiState.update {
@@ -394,8 +874,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateHistogram(bins: List<Float>) = _uiState.update { it.copy(histogramBins = bins) }
     fun updateDeviceRotation(iconDeg: Int) = _uiState.update { it.copy(deviceRotationDeg = iconDeg) }
-    fun updateHorizonLevel(rollDeg: Float, aligned: Boolean) = _uiState.update {
-        it.copy(rollAngleDeg = rollDeg, isLevelAligned = aligned)
+    fun updateHorizonLevel(rollDeg: Float, pitchDeg: Float, aligned: Boolean) = _uiState.update {
+        val aiAligned = it.aiFraming.stage == AiFramingStage.GUIDING &&
+            abs(rollDeg) <= 3.0f &&
+            abs(it.aiFraming.targetOffsetX) < 0.25f
+        it.copy(
+            rollAngleDeg = rollDeg,
+            pitchAngleDeg = pitchDeg,
+            isLevelAligned = aligned,
+            aiFraming = if (it.aiFraming.stage == AiFramingStage.GUIDING) {
+                it.aiFraming.copy(isAligned = aligned || aiAligned)
+            } else it.aiFraming
+        )
     }
 
     fun showFocusReticle(xFraction: Float, yFraction: Float, locked: Boolean) {
@@ -467,7 +957,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleRaw() {
         val next = !_uiState.value.settings.enableRaw
         viewModelScope.launch { settingsRepo.updateRaw(next) }
-        showBanner(if (next) "RAW đã sẵn sàng (JPEG chất lượng cao + metadata)" else "Đã tắt RAW")
+        showBanner(if (next) "RAW đã sẵn sàng (${_uiState.value.capabilities.rawBitDepthBadge})" else "Đã tắt RAW")
     }
     fun setRawEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateRaw(enabled) }
 
@@ -533,12 +1023,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun processBurstFrames(frames: List<ByteArray>) {
         val state = _uiState.value
         val preset = FilterPresets.findById(state.activeFilterId)
-        val profile = GCamPresets.findById(state.settings.activeProfileId, state.customProfiles)
+        val profile = GCamPresets.findById(state.settings.activeProfileId, state.customProfiles, state.builtInProfiles)
         val shouldMirror = state.isFrontCamera && state.settings.mirrorSelfie
 
         viewModelScope.launch {
             val result = ImagePostProcessor.processAndSave(
                 context = app,
+                mediaStoreRepository = mediaRepo,
                 frames = frames,
                 filterPreset = preset,
                 filterIntensity = state.filterIntensity,
@@ -547,12 +1038,20 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 shadowOffset = state.shadowSliderOffset,
                 lut = state.activeLutData,
                 lutIntensity = state.settings.lutIntensity,
+                soocParams = state.activeSoocParams,
+                soocIntensity = state.settings.soocIntensity,
                 mirrorHorizontally = shouldMirror,
                 enableWatermark = state.settings.enableWatermark,
                 watermarkStyle = state.settings.watermarkStyle,
+                watermarkFrameMode = state.settings.watermarkFrameMode,
                 customDeviceLabel = state.settings.customDeviceLabel,
                 profileName = profile.name,
-                targetAspectRatio = state.settings.aspectRatio.ratioValue
+                targetAspectRatio = state.settings.aspectRatio.ratioValue,
+                applyPortraitBokeh = state.currentMode == CameraMode.PORTRAIT,
+                simulatedAperture = state.settings.simulatedAperture,
+                bokehShape = state.settings.bokehShape,
+                portraitFocusX = state.portraitFocusX,
+                portraitFocusY = state.portraitFocusY
             )
             _uiState.update { it.copy(isCapturing = false, isStackingHdr = false) }
             if (result.error != null) showBanner(result.error) else refreshGallery()
@@ -620,6 +1119,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         livePhotoJob?.cancel()
         bannerJob?.cancel()
         reticleClearJob?.cancel()
+        aiFramingJob?.cancel()
         runCatching { actionSound?.release() }
     }
 }

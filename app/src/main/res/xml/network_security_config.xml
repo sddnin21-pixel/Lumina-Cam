@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Valid Android XML (no invalid IP wildcards).
+        HTTPS is strongly preferred; cleartext HTTP is permitted only so users can connect to
+        local LAN AI servers (e.g. Ollama / LM Studio on 192.168.x.x or localhost).
+        Strict host validation in AiUrlValidator blocks sending API keys over public HTTP
+        unless the user explicitly confirms an override.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

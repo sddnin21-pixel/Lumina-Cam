@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.toColorInt
 import org.json.JSONObject
 
 data class LibPatcherParams(
@@ -12,8 +13,14 @@ data class LibPatcherParams(
     val highlightRolloff: Float = 0f,
     /** -1.0f .. 1.0f (0 = neutral) */
     val saturation: Float = 0f,
+    /** -1.0f .. 1.0f (0 = neutral) */
+    val vibrance: Float = 0f,
+    /** -1.0f .. 1.0f cool..warm */
+    val temperatureBias: Float = 0f,
+    /** -1.0f .. 1.0f green..magenta */
+    val tintBias: Float = 0f,
     /** 0.0f .. 1.0f */
-    val sharpness: Float = 0.15f,
+    val sharpness: Float = 0.16f,
     /** 0.0f .. 1.0f */
     val vignette: Float = 0f,
     /** 0.0f .. 1.0f */
@@ -26,6 +33,9 @@ data class LibPatcherParams(
         shadowLift = shadowLift.coerceIn(0f, 1f),
         highlightRolloff = highlightRolloff.coerceIn(0f, 1f),
         saturation = saturation.coerceIn(-1f, 1f),
+        vibrance = vibrance.coerceIn(-1f, 1f),
+        temperatureBias = temperatureBias.coerceIn(-1f, 1f),
+        tintBias = tintBias.coerceIn(-1f, 1f),
         sharpness = sharpness.coerceIn(0f, 1f),
         vignette = vignette.coerceIn(0f, 1f),
         filmGrain = filmGrain.coerceIn(0f, 1f),
@@ -37,28 +47,36 @@ data class LibPatcherParams(
     )
 
     fun toJson(): JSONObject = JSONObject().apply {
+        put("sharpness", sharpness.toDouble())
         put("contrast", contrast.toDouble())
         put("shadowLift", shadowLift.toDouble())
         put("highlightRolloff", highlightRolloff.toDouble())
         put("saturation", saturation.toDouble())
-        put("sharpness", sharpness.toDouble())
+        put("vibrance", vibrance.toDouble())
+        put("temperatureBias", temperatureBias.toDouble())
+        put("tintBias", tintBias.toDouble())
         put("vignette", vignette.toDouble())
-        put("filmGrain", filmGrain.toDouble())
-        put("hdrFrameCount", hdrFrameCount)
+        put("grain", filmGrain.toDouble())
+        put("hdrFrames", hdrFrameCount)
     }
 
     companion object {
         fun fromJson(obj: JSONObject?): LibPatcherParams {
             if (obj == null) return LibPatcherParams()
+            val grainVal = if (obj.has("grain")) obj.optDouble("grain", 0.0) else obj.optDouble("filmGrain", 0.0)
+            val hdrVal = if (obj.has("hdrFrames")) obj.optInt("hdrFrames", 3) else obj.optInt("hdrFrameCount", 3)
             return LibPatcherParams(
                 contrast = obj.optDouble("contrast", 0.0).toFloat(),
                 shadowLift = obj.optDouble("shadowLift", 0.0).toFloat(),
                 highlightRolloff = obj.optDouble("highlightRolloff", 0.0).toFloat(),
                 saturation = obj.optDouble("saturation", 0.0).toFloat(),
-                sharpness = obj.optDouble("sharpness", 0.15).toFloat(),
+                vibrance = obj.optDouble("vibrance", 0.0).toFloat(),
+                temperatureBias = obj.optDouble("temperatureBias", 0.0).toFloat(),
+                tintBias = obj.optDouble("tintBias", 0.0).toFloat(),
+                sharpness = obj.optDouble("sharpness", 0.16).toFloat(),
                 vignette = obj.optDouble("vignette", 0.0).toFloat(),
-                filmGrain = obj.optDouble("filmGrain", 0.0).toFloat(),
-                hdrFrameCount = obj.optInt("hdrFrameCount", 3)
+                filmGrain = grainVal.toFloat(),
+                hdrFrameCount = hdrVal
             ).clamped()
         }
     }
@@ -68,43 +86,53 @@ data class GCamConfigProfile(
     val id: String,
     val name: String,
     val subtitle: String,
+    val description: String = "",
     val accentColor: Color,
     val libPatcher: LibPatcherParams,
-    val warmTint: Float = 0f, // -1 cool .. +1 warm
+    val warmTint: Float = 0f,
     val linkedFilterId: String = "original",
+    val linkedSoocId: String = "natural",
     val isCustom: Boolean = false
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("schemaVersion", 1)
+        put("schemaVersion", 2)
         put("app", "LuminaCam")
         put("id", id)
         put("name", name)
         put("subtitle", subtitle)
+        put("description", description)
         put("warmTint", warmTint.toDouble())
         put("linkedFilterId", linkedFilterId)
+        put("linkedSoocId", linkedSoocId)
         put("libPatcher", libPatcher.toJson())
     }.toString(2)
 
     companion object {
-        fun fromJsonString(rawJson: String): Result<GCamConfigProfile> = runCatching {
+        fun fromJsonString(rawJson: String, isCustom: Boolean = true): Result<GCamConfigProfile> = runCatching {
             val obj = JSONObject(rawJson)
             val name = obj.optString("name").trim().ifBlank { "Custom Config" }
-            val id = obj.optString("id").trim().ifBlank {
-                "custom_${System.currentTimeMillis()}"
-            }
+            val id = obj.optString("id").trim().ifBlank { "custom_${System.currentTimeMillis()}" }
             val subtitle = obj.optString("subtitle").trim().ifBlank { "JSON Imported" }
+            val description = obj.optString("description").trim().ifBlank { subtitle }
             val warmTint = obj.optDouble("warmTint", 0.0).toFloat().coerceIn(-1f, 1f)
             val linkedFilterId = obj.optString("linkedFilterId", "original")
+            val linkedSoocId = obj.optString("linkedSoocId", "natural")
+            val accentHex = obj.optString("accentHex").trim()
+            val accent = runCatching {
+                if (accentHex.startsWith("#")) Color(accentHex.toColorInt()) else Color(0xFFFF9F0A)
+            }.getOrDefault(Color(0xFFFF9F0A))
             val params = LibPatcherParams.fromJson(obj.optJSONObject("libPatcher"))
             GCamConfigProfile(
                 id = id,
                 name = name,
                 subtitle = subtitle,
-                accentColor = Color(0xFFFF9F0A),
+                description = description,
+                accentColor = accent,
                 libPatcher = params,
                 warmTint = warmTint,
                 linkedFilterId = linkedFilterId,
-                isCustom = true
+                linkedSoocId = linkedSoocId,
+                isCustom = isCustom
             )
         }
     }
@@ -115,113 +143,120 @@ object GCamPresets {
         GCamConfigProfile(
             id = "leica_vibrant",
             name = "Leica Vibrant",
-            subtitle = "Sắc màu sống động, tương phản trong",
+            subtitle = "Đỏ sâu, xanh cobalt trong, tương phản trung gian có lực",
+            description = "Phù hợp ánh sáng ban ngày ngoài trời, kiến trúc và du lịch cần màu sắc rực rỡ nhưng vẫn giữ da tự nhiên.",
             accentColor = Color(0xFFE02020),
-            warmTint = 0.08f,
+            warmTint = 0.06f,
             linkedFilterId = "vivid_pop",
-            libPatcher = LibPatcherParams(
-                contrast = 0.22f,
-                shadowLift = 0.06f,
-                highlightRolloff = 0.22f,
-                saturation = 0.24f,
-                sharpness = 0.30f,
-                vignette = 0.14f,
-                filmGrain = 0.05f,
-                hdrFrameCount = 3
-            )
+            linkedSoocId = "vivid",
+            libPatcher = LibPatcherParams(0.22f, 0.08f, 0.28f, 0.20f, 0.18f, 0.06f, 0f, 0.28f, 0.14f, 0.04f, 3)
         ),
         GCamConfigProfile(
             id = "leica_authentic",
             name = "Leica Authentic",
-            subtitle = "Bóng sâu cổ điển, viền tối nhẹ",
+            subtitle = "Bóng sâu cổ điển, highlight trung tính ấm, vignette ống kính M",
+            description = "Phù hợp ánh sáng gắt, nắng chiều hoặc ảnh đời thường cần chiều sâu bóng đổ và nét quang học cổ điển.",
             accentColor = Color(0xFFD4AF37),
             warmTint = 0.04f,
             linkedFilterId = "classic_chrome",
-            libPatcher = LibPatcherParams(
-                contrast = 0.34f,
-                shadowLift = 0.0f,
-                highlightRolloff = 0.35f,
-                saturation = -0.10f,
-                sharpness = 0.22f,
-                vignette = 0.38f,
-                filmGrain = 0.12f,
-                hdrFrameCount = 3
-            )
+            linkedSoocId = "muted",
+            libPatcher = LibPatcherParams(0.30f, 0.03f, 0.40f, -0.10f, 0.04f, 0.04f, 0f, 0.20f, 0.36f, 0.10f, 3)
         ),
         GCamConfigProfile(
             id = "ricoh_gr_positive",
             name = "Ricoh GR Positive",
-            subtitle = "Tông phim đường phố, hạt mịn ấm",
+            subtitle = "Đường phố Nhật Bản, xanh rêu/vàng ấm, vùng tối dứt khoát",
+            description = "Phù hợp chụp street, quán cà phê, bảng hiệu đô thị trong ánh sáng nắng xiên hoặc râm mát.",
             accentColor = Color(0xFFE5A45C),
-            warmTint = 0.12f,
+            warmTint = 0.10f,
             linkedFilterId = "warm_film",
-            libPatcher = LibPatcherParams(
-                contrast = 0.28f,
-                shadowLift = 0.12f,
-                highlightRolloff = 0.28f,
-                saturation = 0.10f,
-                sharpness = 0.36f,
-                vignette = 0.24f,
-                filmGrain = 0.22f,
-                hdrFrameCount = 3
-            )
+            linkedSoocId = "slide",
+            libPatcher = LibPatcherParams(0.26f, 0.10f, 0.32f, 0.08f, 0.12f, 0.10f, -0.02f, 0.32f, 0.22f, 0.18f, 3)
         ),
         GCamConfigProfile(
             id = "hasselblad_natural",
             name = "Hasselblad Natural",
-            subtitle = "Dải tương phản rộng, màu trung thực",
+            subtitle = "Trung thực tuyệt đối, chuyển sắc mượt, màu da chuẩn",
+            description = "Phù hợp chụp sản phẩm, chân dung ánh sáng tự nhiên và phong cảnh cần dải động rộng chuẩn xác.",
             accentColor = Color(0xFFF5B041),
             warmTint = 0.0f,
             linkedFilterId = "original",
-            libPatcher = LibPatcherParams(
-                contrast = 0.06f,
-                shadowLift = 0.18f,
-                highlightRolloff = 0.42f,
-                saturation = -0.02f,
-                sharpness = 0.18f,
-                vignette = 0.06f,
-                filmGrain = 0.0f,
-                hdrFrameCount = 3
-            )
+            linkedSoocId = "natural",
+            libPatcher = LibPatcherParams(0.06f, 0.16f, 0.44f, -0.02f, 0.06f, 0f, 0f, 0.16f, 0.06f, 0f, 3)
+        ),
+        GCamConfigProfile(
+            id = "fuji_classic_chrome",
+            name = "Fuji Classic Chrome",
+            subtitle = "Phóng sự, xanh lá/cyan dịu lạnh, highlight vàng ấm nhẹ",
+            description = "Phù hợp ảnh ký sự, du lịch và ngày nhiều mây với độ bão hòa thấp tinh tế và da trung tính.",
+            accentColor = Color(0xFF66A5AD),
+            warmTint = -0.02f,
+            linkedFilterId = "classic_chrome",
+            linkedSoocId = "cool_muted",
+            libPatcher = LibPatcherParams(0.18f, 0.12f, 0.38f, -0.14f, 0.08f, -0.02f, -0.04f, 0.22f, 0.16f, 0.14f, 3)
+        ),
+        GCamConfigProfile(
+            id = "fuji_classic_neg",
+            name = "Fuji Classic Neg",
+            subtitle = "Phim hoài niệm, shadow ngả teal lạnh, highlight kem ấm, đỏ nổi",
+            description = "Phù hợp ánh sáng chiều vàng hoặc bóng râm đô thị cần chất phim negative tương phản sâu.",
+            accentColor = Color(0xFFC85A48),
+            warmTint = 0.05f,
+            linkedFilterId = "warm_film",
+            linkedSoocId = "neg_dense",
+            libPatcher = LibPatcherParams(0.24f, 0.14f, 0.42f, -0.06f, 0.14f, 0.05f, 0.03f, 0.20f, 0.20f, 0.22f, 3)
         ),
         GCamConfigProfile(
             id = "vivo_zeiss_crisp",
             name = "Vivo Zeiss Crisp",
-            subtitle = "Sắc nét tinh tế, tách khối nổi bật",
+            subtitle = "Trong trẻo ban ngày, bầu trời xanh sạch, nét quang học mịn",
+            description = "Phù hợp phong cảnh ban ngày, bầu trời xanh và kiến trúc cần độ trong trẻo, không viền nét halo.",
             accentColor = Color(0xFF4BA3FF),
-            warmTint = -0.06f,
+            warmTint = -0.04f,
             linkedFilterId = "classic_chrome",
-            libPatcher = LibPatcherParams(
-                contrast = 0.16f,
-                shadowLift = 0.08f,
-                highlightRolloff = 0.30f,
-                saturation = 0.08f,
-                sharpness = 0.55f,
-                vignette = 0.08f,
-                filmGrain = 0.0f,
-                hdrFrameCount = 3
-            )
+            linkedSoocId = "hdr_scape",
+            libPatcher = LibPatcherParams(0.16f, 0.10f, 0.34f, 0.08f, 0.16f, -0.04f, 0f, 0.42f, 0.08f, 0f, 3)
         ),
         GCamConfigProfile(
-            id = "night_sight_max",
-            name = "Night Sight Max",
-            subtitle = "Gộp 5 khung, kéo sáng bóng tối",
+            id = "kodak_portra_400",
+            name = "Kodak Portra 400",
+            subtitle = "Chân dung ngược sáng/nắng chiều, da mịn ấm, tương phản thấp êm",
+            description = "Phù hợp chụp chân dung người, ngược sáng hoàng hôn hoặc trong nhà ánh sáng cửa sổ.",
+            accentColor = Color(0xFFE8B87D),
+            warmTint = 0.09f,
+            linkedFilterId = "warm_film",
+            linkedSoocId = "portrait",
+            libPatcher = LibPatcherParams(-0.04f, 0.22f, 0.50f, -0.04f, 0.10f, 0.09f, 0.02f, 0.14f, 0.08f, 0.12f, 3)
+        ),
+        GCamConfigProfile(
+            id = "night_sight_clean",
+            name = "Night Sight Clean",
+            subtitle = "Gộp 5 khung, sharpness vừa phải, kìm đèn đường và neon",
+            description = "Phù hợp chụp đêm cầm tay, phố neon và nguồn sáng mạnh cần sạch nhiễu và giữ chi tiết vùng tối.",
             accentColor = Color(0xFF7B8CFF),
             warmTint = -0.04f,
             linkedFilterId = "original",
-            libPatcher = LibPatcherParams(
-                contrast = 0.10f,
-                shadowLift = 0.36f,
-                highlightRolloff = 0.48f,
-                saturation = 0.12f,
-                sharpness = 0.28f,
-                vignette = 0.05f,
-                filmGrain = 0.08f,
-                hdrFrameCount = 5
-            )
+            linkedSoocId = "natural",
+            libPatcher = LibPatcherParams(0.10f, 0.34f, 0.56f, 0.06f, 0.10f, -0.04f, 0f, 0.22f, 0.05f, 0.06f, 5)
+        ),
+        GCamConfigProfile(
+            id = "leica_monochrom",
+            name = "Leica Monochrom",
+            subtitle = "Đen trắng silver-gelatin, ưu tiên sáng đỏ/vàng cho da, grain mịn",
+            description = "Phù hợp ảnh tối giản, kiến trúc hình khối, chân dung tâm trạng và ánh sáng tương phản mạnh.",
+            accentColor = Color(0xFFC8CCD6),
+            warmTint = 0.02f,
+            linkedFilterId = "noir",
+            linkedSoocId = "neg_dense",
+            libPatcher = LibPatcherParams(0.34f, 0.08f, 0.38f, -1.0f, 0f, 0f, 0f, 0.26f, 0.28f, 0.24f, 3)
         )
     )
 
-    fun findById(id: String, customProfiles: List<GCamConfigProfile> = emptyList()): GCamConfigProfile =
-        (ALL + customProfiles).firstOrNull { it.id == id } ?: ALL.first()
+    fun findById(
+        id: String,
+        customProfiles: List<GCamConfigProfile> = emptyList(),
+        builtInOverrides: List<GCamConfigProfile> = ALL
+    ): GCamConfigProfile = (builtInOverrides + customProfiles).firstOrNull { it.id == id }
+        ?: builtInOverrides.firstOrNull()
+        ?: ALL.first()
 }

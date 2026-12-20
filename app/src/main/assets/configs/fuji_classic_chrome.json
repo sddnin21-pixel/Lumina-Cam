@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "fuji_classic_chrome",
+  "name": "Fuji Classic Chrome",
+  "subtitle": "Phóng sự, xanh lá/cyan dịu lạnh, highlight vàng ấm nhẹ",
+  "description": "Phù hợp ảnh ký sự, du lịch và ngày nhiều mây với độ bão hòa thấp tinh tế và da trung tính.",
+  "warmTint": -0.02,
+  "linkedFilterId": "classic_chrome",
+  "linkedSoocId": "cool_muted",
+  "accentHex": "#66A5AD",
+  "libPatcher": {
+    "sharpness": 0.22,
+    "contrast": 0.18,
+    "shadowLift": 0.12,
+    "highlightRolloff": 0.38,
+    "saturation": -0.14,
+    "vibrance": 0.08,
+    "temperatureBias": -0.02,
+    "tintBias": -0.04,
+    "vignette": 0.16,
+    "grain": 0.14,
+    "hdrFrames": 3
+  }
+}

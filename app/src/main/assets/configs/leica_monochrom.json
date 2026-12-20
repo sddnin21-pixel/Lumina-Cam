@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "leica_monochrom",
+  "name": "Leica Monochrom",
+  "subtitle": "Đen trắng silver-gelatin, ưu tiên sáng đỏ/vàng cho da, grain mịn",
+  "description": "Phù hợp ảnh tối giản, kiến trúc hình khối, chân dung tâm trạng và ánh sáng tương phản mạnh.",
+  "warmTint": 0.02,
+  "linkedFilterId": "noir",
+  "linkedSoocId": "neg_dense",
+  "accentHex": "#C8CCD6",
+  "libPatcher": {
+    "sharpness": 0.26,
+    "contrast": 0.34,
+    "shadowLift": 0.08,
+    "highlightRolloff": 0.38,
+    "saturation": -1.0,
+    "vibrance": 0.0,
+    "temperatureBias": 0.0,
+    "tintBias": 0.0,
+    "vignette": 0.28,
+    "grain": 0.24,
+    "hdrFrames": 3
+  }
+}

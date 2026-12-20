@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "fuji_classic_neg",
+  "name": "Fuji Classic Neg",
+  "subtitle": "Phim hoài niệm, shadow ngả teal lạnh, highlight kem ấm, đỏ nổi",
+  "description": "Phù hợp ánh sáng chiều vàng hoặc bóng râm đô thị cần chất phim negative tương phản sâu.",
+  "warmTint": 0.05,
+  "linkedFilterId": "warm_film",
+  "linkedSoocId": "neg_dense",
+  "accentHex": "#C85A48",
+  "libPatcher": {
+    "sharpness": 0.20,
+    "contrast": 0.24,
+    "shadowLift": 0.14,
+    "highlightRolloff": 0.42,
+    "saturation": -0.06,
+    "vibrance": 0.14,
+    "temperatureBias": 0.05,
+    "tintBias": 0.03,
+    "vignette": 0.20,
+    "grain": 0.22,
+    "hdrFrames": 3
+  }
+}

@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,12 +67,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.AiFramingStage
 import com.example.data.model.BuiltInLuts
 import com.example.data.model.CameraMode
 import com.example.data.model.CameraUiState
 import com.example.data.model.FilterPreset
+import com.example.data.model.MainTab
 import com.example.data.model.ProControlTab
+import com.example.data.model.SoocPreset
+import com.example.data.model.SoocPresets
 import com.example.data.model.WhiteBalancePreset
+import com.example.ui.settings.MainTabPillBar
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaRed
@@ -89,7 +93,12 @@ import kotlin.math.roundToInt
 fun BottomControlDeck(
     state: CameraUiState,
     onSelectMode: (CameraMode) -> Unit,
+    onSelectMainTab: (MainTab) -> Unit,
     onToggleFilterStrip: () -> Unit,
+    onToggleFilmStrip: () -> Unit,
+    onOpenSoocEditor: () -> Unit,
+    onSelectSoocPreset: (SoocPreset) -> Unit,
+    onToggleAiFraming: () -> Unit,
     onSelectFilter: (FilterPreset) -> Unit,
     onFilterIntensityChange: (Float) -> Unit,
     onSelectZoomPreset: (Float) -> Unit,
@@ -106,6 +115,13 @@ fun BottomControlDeck(
     onOpenLutSheet: () -> Unit,
     onOpenCinemaAssist: () -> Unit,
     onOpenSlateDialog: () -> Unit,
+    onApertureChange: (Float) -> Unit,
+    onBokehShapeChange: (com.example.data.model.BokehShape) -> Unit,
+    onMarkRackA: () -> Unit,
+    onMarkRackB: () -> Unit,
+    onPullRackA: () -> Unit,
+    onPullRackB: () -> Unit,
+    onCycleRackDuration: () -> Unit,
     onShutterClick: () -> Unit,
     onPauseResumeClick: () -> Unit,
     onSnapshotClick: () -> Unit,
@@ -116,6 +132,8 @@ fun BottomControlDeck(
     val haptic = LocalHapticFeedback.current
     val isVideo = state.currentMode == CameraMode.VIDEO
     val isPro = state.currentMode == CameraMode.PRO
+    val isPortrait = state.currentMode == CameraMode.PORTRAIT
+    val aiActive = state.aiFraming.stage != AiFramingStage.OFF
 
     val iconRotation by animateFloatAsState(
         targetValue = -state.deviceRotationDeg.toFloat(),
@@ -129,16 +147,20 @@ fun BottomControlDeck(
         label = "camera_flip_3d"
     )
 
+    val activeSoocPreset = remember(state.settings.activeSoocId, state.customSoocRecipes) {
+        SoocPresets.findById(state.settings.activeSoocId, state.customSoocRecipes)
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
             .background(PureBlack)
-            .padding(bottom = 12.dp)
+            .padding(bottom = 8.dp)
     ) {
         // Optional Zoom RulerDial
         AnimatedVisibility(
-            visible = state.showZoomDial && !state.showFilterStrip && state.activeProTab == ProControlTab.NONE,
+            visible = state.showZoomDial && !state.showFilterStrip && !state.showFilmStripQuick && state.activeProTab == ProControlTab.NONE,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
@@ -168,14 +190,44 @@ fun BottomControlDeck(
             }
         }
 
-        // Blackmagic Cinema quick strip when in VIDEO mode
+        // Quick 35mm Film Canister Strip (Doka SOOC)
+        AnimatedVisibility(
+            visible = state.showFilmStripQuick && !isVideo,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            QuickFilmCanisterStrip(
+                presets = SoocPresets.ALL + state.customSoocRecipes,
+                activeId = state.settings.activeSoocId,
+                onSelect = onSelectSoocPreset,
+                onOpenSoocEditor = onOpenSoocEditor,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+        }
+
+        // DSLR Simulated Aperture & Bokeh controls in PORTRAIT mode
+        AnimatedVisibility(
+            visible = isPortrait && !state.showFilmStripQuick && !state.showFilterStrip,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            DslrApertureControls(
+                aperture = state.settings.simulatedAperture,
+                bokehShape = state.settings.bokehShape,
+                onApertureChange = onApertureChange,
+                onBokehShapeChange = onBokehShapeChange,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+        }
+
+        // Blackmagic Cinema quick strip + Rack Focus A ↔ B in VIDEO mode
         if (isVideo) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 CinemaDeckChip(
                     label = "LUT",
@@ -196,18 +248,54 @@ fun BottomControlDeck(
                     modifier = Modifier.testTag("cinema_slate_button")
                 )
             }
+            RackFocusControls(
+                state = state.rackFocus,
+                enabled = state.capabilities.minFocusDistance > 0f,
+                onMarkA = onMarkRackA,
+                onMarkB = onMarkRackB,
+                onPullToA = onPullRackA,
+                onPullToB = onPullRackB,
+                onCycleDuration = onCycleRackDuration,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
         }
 
-        // Focal-length equivalent Zoom pills (16mm / 23mm / 48mm / 75mm / 120mm) + LUT/Filter button
+        // Zoom pills + Film Canister icon + AI Framing toggle
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 3.dp)
         ) {
-            Spacer(modifier = Modifier.size(48.dp))
+            // Left: 35mm Film Canister button (SOOC)
+            if (!isVideo) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (state.settings.hapticEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onToggleFilmStrip()
+                        }
+                        .testTag("film_canister_button")
+                ) {
+                    FilmCanisterIcon(
+                        bodyColor = activeSoocPreset.canisterColor,
+                        labelColor = activeSoocPreset.canisterLabelColor,
+                        shortCode = activeSoocPreset.shortCode,
+                        size = 34.dp,
+                        modifier = Modifier.rotate(iconRotation)
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(48.dp))
+            }
 
+            // Center: Focal-length Zoom pills
             Surface(
                 color = GlassSurface,
                 shape = RoundedCornerShape(99.dp),
@@ -230,7 +318,9 @@ fun BottomControlDeck(
                                 .pointerInput(preset) {
                                     detectTapGestures(
                                         onTap = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (state.settings.hapticEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
                                             onSelectZoomPreset(preset)
                                         },
                                         onLongPress = {
@@ -239,7 +329,7 @@ fun BottomControlDeck(
                                         }
                                     )
                                 }
-                                .padding(horizontal = 9.dp)
+                                .padding(horizontal = 8.dp)
                         ) {
                             Text(
                                 text = label,
@@ -255,19 +345,47 @@ fun BottomControlDeck(
                 }
             }
 
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (isVideo) onOpenLutSheet() else onToggleFilterStrip()
-                },
-                modifier = Modifier.testTag("filter_toggle_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = stringResource(R.string.cd_filters),
-                    tint = if (state.showFilterStrip || state.activeFilterId != "original" || state.settings.activeLutId != BuiltInLuts.ID_NONE) AmberGold else TextPrimary,
-                    modifier = Modifier.size(22.dp).rotate(iconRotation)
-                )
+            // Right: AI Framing toggle (in photo modes) or LUT icon (in video)
+            if (isVideo) {
+                IconButton(
+                    onClick = onOpenLutSheet,
+                    modifier = Modifier.testTag("filter_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = stringResource(R.string.cd_filters),
+                        tint = if (state.settings.activeLutId != BuiltInLuts.ID_NONE) AmberGold else TextPrimary,
+                        modifier = Modifier.size(22.dp).rotate(iconRotation)
+                    )
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (aiActive) CinemaAmber else GlassSurface,
+                    border = BorderStroke(0.6.dp, if (aiActive) CinemaAmber else GlassBorder),
+                    modifier = Modifier
+                        .clickable { onToggleAiFraming() }
+                        .testTag("ai_framing_toggle_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = "AI Bố cục",
+                            tint = if (aiActive) Color.Black else AmberGold,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (aiActive) "✕" else "AI",
+                            color = if (aiActive) Color.Black else TextPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
@@ -288,7 +406,7 @@ fun BottomControlDeck(
 
         // Pro Controls Panel (visible only in PRO mode)
         AnimatedVisibility(
-            visible = isPro && !state.showFilterStrip,
+            visible = isPro && !state.showFilterStrip && !state.showFilmStripQuick,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
@@ -305,7 +423,7 @@ fun BottomControlDeck(
                 onWbChange = onWbChange,
                 onToggleRaw = onToggleRaw,
                 onResetAuto = onResetAuto,
-                modifier = Modifier.padding(bottom = 8.dp)
+                modifier = Modifier.padding(bottom = 6.dp)
             )
         }
 
@@ -319,7 +437,7 @@ fun BottomControlDeck(
                 selectedMode = state.currentMode,
                 enabled = !state.isRecording,
                 onSelectMode = onSelectMode,
-                modifier = Modifier.padding(bottom = 8.dp)
+                modifier = Modifier.padding(bottom = 6.dp)
             )
         }
 
@@ -329,7 +447,7 @@ fun BottomControlDeck(
             horizontalArrangement = Arrangement.SpaceEvenly,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 4.dp)
+                .padding(horizontal = 24.dp, vertical = 2.dp)
         ) {
             if (state.isRecording) {
                 Surface(
@@ -337,7 +455,7 @@ fun BottomControlDeck(
                     color = GlassSurface,
                     shape = CircleShape,
                     border = BorderStroke(0.5.dp, GlassBorder),
-                    modifier = Modifier.size(54.dp).testTag("pause_resume_button")
+                    modifier = Modifier.size(52.dp).testTag("pause_resume_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -354,7 +472,7 @@ fun BottomControlDeck(
                     color = GlassSurface,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier.size(54.dp).testTag("gallery_thumbnail_button")
+                    modifier = Modifier.size(52.dp).testTag("gallery_thumbnail_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         val latest = state.latestMedia
@@ -385,7 +503,9 @@ fun BottomControlDeck(
                 isRecording = state.isRecording,
                 isBusy = state.isCapturing,
                 onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (state.settings.hapticEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
                     onShutterClick()
                 }
             )
@@ -396,7 +516,7 @@ fun BottomControlDeck(
                     color = GlassSurface,
                     shape = CircleShape,
                     border = BorderStroke(0.5.dp, GlassBorder),
-                    modifier = Modifier.size(54.dp).testTag("video_snapshot_button")
+                    modifier = Modifier.size(52.dp).testTag("video_snapshot_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -410,14 +530,16 @@ fun BottomControlDeck(
             } else {
                 Surface(
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (state.settings.hapticEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         flipDegrees += 180f
                         onSwitchCamera()
                     },
                     color = GlassSurface,
                     shape = CircleShape,
                     border = BorderStroke(0.5.dp, GlassBorder),
-                    modifier = Modifier.size(54.dp).testTag("switch_camera_button")
+                    modifier = Modifier.size(52.dp).testTag("switch_camera_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -432,6 +554,15 @@ fun BottomControlDeck(
                     }
                 }
             }
+        }
+
+        // Bottom pill navigation: Máy ảnh | Thư viện | Của tôi
+        if (!state.isRecording) {
+            Spacer(Modifier.height(6.dp))
+            MainTabPillBar(
+                activeTab = MainTab.CAMERA,
+                onSelectTab = onSelectMainTab
+            )
         }
     }
 }
@@ -492,12 +623,12 @@ private fun ShutterButton(
         label = "shutter_inner_color"
     )
     val innerSize by animateDpAsState(
-        targetValue = if (isRecording) 28.dp else 62.dp,
+        targetValue = if (isRecording) 26.dp else 58.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "shutter_inner_size"
     )
     val innerCorner by animateDpAsState(
-        targetValue = if (isRecording) 8.dp else 31.dp,
+        targetValue = if (isRecording) 8.dp else 29.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "shutter_inner_corner"
     )
@@ -506,7 +637,7 @@ private fun ShutterButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(78.dp)
+            .size(72.dp)
             .scale(scale)
             .border(width = 3.dp, color = Color.White, shape = CircleShape)
             .clip(CircleShape)

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AnamorphicFactor
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.BokehShape
 import com.example.data.model.BuiltInLuts
 import com.example.data.model.CameraSettings
 import com.example.data.model.FrameGuideOption
@@ -18,8 +19,10 @@ import com.example.data.model.GridMode
 import com.example.data.model.HdrMode
 import com.example.data.model.PeakingColor
 import com.example.data.model.ShutterDisplayMode
+import com.example.data.model.VideoCodecOption
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoQualityOption
+import com.example.data.model.WatermarkFrameMode
 import com.example.data.model.WatermarkStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -38,13 +41,19 @@ class CameraSettingsRepository(private val context: Context) {
         val HORIZON_LEVEL = booleanPreferencesKey("horizon_level")
         val WATERMARK = booleanPreferencesKey("watermark")
         val WATERMARK_STYLE = stringPreferencesKey("watermark_style")
+        val WATERMARK_FRAME_MODE = stringPreferencesKey("watermark_frame_mode")
         val CUSTOM_DEVICE_LABEL = stringPreferencesKey("custom_device_label")
         val HISTOGRAM = booleanPreferencesKey("histogram")
+        val VU_METER = booleanPreferencesKey("vu_meter")
         val SHUTTER_SOUND = booleanPreferencesKey("shutter_sound")
+        val HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
         val MIRROR_SELFIE = booleanPreferencesKey("mirror_selfie")
         val VIDEO_QUALITY = stringPreferencesKey("video_quality")
         val VIDEO_FPS = stringPreferencesKey("video_fps")
+        val VIDEO_CODEC = stringPreferencesKey("video_codec")
         val ENABLE_RAW = booleanPreferencesKey("enable_raw")
+        val ENABLE_MIRRORLESS = booleanPreferencesKey("enable_mirrorless")
+        val ENABLE_HI_RES = booleanPreferencesKey("enable_hi_res")
         val DEFAULT_FILTER_ID = stringPreferencesKey("default_filter_id")
         val DEFAULT_FILTER_INTENSITY = floatPreferencesKey("default_filter_intensity")
         val HDR_MODE = stringPreferencesKey("hdr_mode")
@@ -61,6 +70,10 @@ class CameraSettingsRepository(private val context: Context) {
         val ANAMORPHIC_FACTOR = stringPreferencesKey("anamorphic_factor")
         val SHUTTER_DISPLAY_MODE = stringPreferencesKey("shutter_display_mode")
         val ENABLE_LIVE_PHOTO = booleanPreferencesKey("enable_live_photo")
+        val ACTIVE_SOOC_ID = stringPreferencesKey("active_sooc_id")
+        val SOOC_INTENSITY = floatPreferencesKey("sooc_intensity")
+        val SIMULATED_APERTURE = floatPreferencesKey("simulated_aperture")
+        val BOKEH_SHAPE = stringPreferencesKey("bokeh_shape")
     }
 
     val settingsFlow: Flow<CameraSettings> = context.luminaSettingsDataStore.data
@@ -80,9 +93,14 @@ class CameraSettingsRepository(private val context: Context) {
                 watermarkStyle = runCatching {
                     WatermarkStyle.valueOf(prefs[Keys.WATERMARK_STYLE] ?: WatermarkStyle.WHITE.name)
                 }.getOrDefault(WatermarkStyle.WHITE),
+                watermarkFrameMode = runCatching {
+                    WatermarkFrameMode.valueOf(prefs[Keys.WATERMARK_FRAME_MODE] ?: WatermarkFrameMode.OFF.name)
+                }.getOrDefault(WatermarkFrameMode.OFF),
                 customDeviceLabel = prefs[Keys.CUSTOM_DEVICE_LABEL] ?: "",
                 showHistogram = prefs[Keys.HISTOGRAM] ?: true,
+                showVuMeter = prefs[Keys.VU_METER] ?: true,
                 shutterSound = prefs[Keys.SHUTTER_SOUND] ?: true,
+                hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
                 mirrorSelfie = prefs[Keys.MIRROR_SELFIE] ?: true,
                 videoQuality = runCatching {
                     VideoQualityOption.valueOf(prefs[Keys.VIDEO_QUALITY] ?: VideoQualityOption.FHD_1080P.name)
@@ -90,7 +108,12 @@ class CameraSettingsRepository(private val context: Context) {
                 videoFps = runCatching {
                     VideoFpsOption.valueOf(prefs[Keys.VIDEO_FPS] ?: VideoFpsOption.FPS_30.name)
                 }.getOrDefault(VideoFpsOption.FPS_30),
+                videoCodec = runCatching {
+                    VideoCodecOption.valueOf(prefs[Keys.VIDEO_CODEC] ?: VideoCodecOption.H264.name)
+                }.getOrDefault(VideoCodecOption.H264),
                 enableRaw = prefs[Keys.ENABLE_RAW] ?: false,
+                enableMirrorless = prefs[Keys.ENABLE_MIRRORLESS] ?: false,
+                enableHiRes = prefs[Keys.ENABLE_HI_RES] ?: false,
                 defaultFilterId = prefs[Keys.DEFAULT_FILTER_ID] ?: "original",
                 defaultFilterIntensity = (prefs[Keys.DEFAULT_FILTER_INTENSITY] ?: 1f).coerceIn(0f, 1f),
                 hdrMode = runCatching {
@@ -116,7 +139,13 @@ class CameraSettingsRepository(private val context: Context) {
                 shutterDisplayMode = runCatching {
                     ShutterDisplayMode.valueOf(prefs[Keys.SHUTTER_DISPLAY_MODE] ?: ShutterDisplayMode.ANGLE.name)
                 }.getOrDefault(ShutterDisplayMode.ANGLE),
-                enableLivePhoto = prefs[Keys.ENABLE_LIVE_PHOTO] ?: false
+                enableLivePhoto = prefs[Keys.ENABLE_LIVE_PHOTO] ?: false,
+                activeSoocId = prefs[Keys.ACTIVE_SOOC_ID] ?: "natural",
+                soocIntensity = (prefs[Keys.SOOC_INTENSITY] ?: 1f).coerceIn(0f, 1f),
+                simulatedAperture = (prefs[Keys.SIMULATED_APERTURE] ?: 2.8f).coerceIn(1.4f, 16f),
+                bokehShape = runCatching {
+                    BokehShape.valueOf(prefs[Keys.BOKEH_SHAPE] ?: BokehShape.CIRCULAR.name)
+                }.getOrDefault(BokehShape.CIRCULAR)
             )
         }
 
@@ -135,14 +164,23 @@ class CameraSettingsRepository(private val context: Context) {
     suspend fun updateWatermarkStyle(style: WatermarkStyle) =
         edit { it[Keys.WATERMARK_STYLE] = style.name }
 
+    suspend fun updateWatermarkFrameMode(mode: WatermarkFrameMode) =
+        edit { it[Keys.WATERMARK_FRAME_MODE] = mode.name }
+
     suspend fun updateCustomDeviceLabel(label: String) =
         edit { it[Keys.CUSTOM_DEVICE_LABEL] = label.take(36) }
 
     suspend fun updateHistogram(enabled: Boolean) =
         edit { it[Keys.HISTOGRAM] = enabled }
 
+    suspend fun updateVuMeter(enabled: Boolean) =
+        edit { it[Keys.VU_METER] = enabled }
+
     suspend fun updateShutterSound(enabled: Boolean) =
         edit { it[Keys.SHUTTER_SOUND] = enabled }
+
+    suspend fun updateHapticEnabled(enabled: Boolean) =
+        edit { it[Keys.HAPTIC_ENABLED] = enabled }
 
     suspend fun updateMirrorSelfie(enabled: Boolean) =
         edit { it[Keys.MIRROR_SELFIE] = enabled }
@@ -153,8 +191,17 @@ class CameraSettingsRepository(private val context: Context) {
     suspend fun updateVideoFps(fps: VideoFpsOption) =
         edit { it[Keys.VIDEO_FPS] = fps.name }
 
+    suspend fun updateVideoCodec(codec: VideoCodecOption) =
+        edit { it[Keys.VIDEO_CODEC] = codec.name }
+
     suspend fun updateRaw(enabled: Boolean) =
         edit { it[Keys.ENABLE_RAW] = enabled }
+
+    suspend fun updateMirrorless(enabled: Boolean) =
+        edit { it[Keys.ENABLE_MIRRORLESS] = enabled }
+
+    suspend fun updateHiRes(enabled: Boolean) =
+        edit { it[Keys.ENABLE_HI_RES] = enabled }
 
     suspend fun updateDefaultFilter(filterId: String, intensity: Float) = edit {
         it[Keys.DEFAULT_FILTER_ID] = filterId
@@ -202,6 +249,18 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun updateLivePhoto(enabled: Boolean) =
         edit { it[Keys.ENABLE_LIVE_PHOTO] = enabled }
+
+    suspend fun updateActiveSoocId(id: String) =
+        edit { it[Keys.ACTIVE_SOOC_ID] = id }
+
+    suspend fun updateSoocIntensity(intensity: Float) =
+        edit { it[Keys.SOOC_INTENSITY] = intensity.coerceIn(0f, 1f) }
+
+    suspend fun updateSimulatedAperture(aperture: Float) =
+        edit { it[Keys.SIMULATED_APERTURE] = aperture.coerceIn(1.4f, 16f) }
+
+    suspend fun updateBokehShape(shape: BokehShape) =
+        edit { it[Keys.BOKEH_SHAPE] = shape.name }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.luminaSettingsDataStore.edit(block)

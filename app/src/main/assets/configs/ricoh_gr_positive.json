@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "app": "LuminaCam",
+  "id": "ricoh_gr_positive",
+  "name": "Ricoh GR Positive",
+  "subtitle": "Đường phố Nhật Bản, xanh rêu/vàng ấm, vùng tối dứt khoát",
+  "description": "Phù hợp chụp street, quán cà phê, bảng hiệu đô thị trong ánh sáng nắng xiên hoặc râm mát.",
+  "warmTint": 0.10,
+  "linkedFilterId": "warm_film",
+  "linkedSoocId": "slide",
+  "accentHex": "#E5A45C",
+  "libPatcher": {
+    "sharpness": 0.32,
+    "contrast": 0.26,
+    "shadowLift": 0.10,
+    "highlightRolloff": 0.32,
+    "saturation": 0.08,
+    "vibrance": 0.12,
+    "temperatureBias": 0.10,
+    "tintBias": -0.02,
+    "vignette": 0.22,
+    "grain": 0.18,
+    "hdrFrames": 3
+  }
+}

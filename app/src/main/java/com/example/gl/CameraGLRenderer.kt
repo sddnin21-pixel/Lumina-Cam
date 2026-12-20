@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import com.example.data.model.LibPatcherParams
 import com.example.data.model.LutData3D
+import com.example.data.model.SoocParams
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -19,14 +20,17 @@ import javax.microedition.khronos.opengles.GL10
 data class GlRenderParams(
     val libPatcher: LibPatcherParams = LibPatcherParams(),
     val warmTint: Float = 0f,
-    val shadowOffset: Float = 0f, // from dual FocusReticle slider (-1..1)
+    val shadowOffset: Float = 0f,
     val lutIntensity: Float = 1f,
     val peakingEnabled: Boolean = false,
     val peakingSensitivity: Float = 0.55f,
     val peakingColorRgb: Triple<Float, Float, Float> = Triple(0.19f, 0.82f, 0.35f),
     val zebraEnabled: Boolean = false,
     val zebraThreshold: Float = 0.90f,
-    val anamorphicFactor: Float = 1.0f
+    val anamorphicFactor: Float = 1.0f,
+    val soocEnabled: Boolean = true,
+    val soocParams: SoocParams = SoocParams(),
+    val soocIntensity: Float = 1f
 )
 
 class CameraGLRenderer(
@@ -58,7 +62,7 @@ class CameraGLRenderer(
     @Volatile
     private var lutCleared = false
 
-    // Uniform/Attribute handles
+    // Base uniforms
     private var aPosition = 0
     private var aTexCoord = 0
     private var uTexMatrix = 0
@@ -84,22 +88,31 @@ class CameraGLRenderer(
     private var uZebraEnabled = 0
     private var uZebraThreshold = 0
 
+    // SOOC / HSL uniforms
+    private var uSoocEnabled = -1
+    private var uSoocExposure = -1
+    private var uSoocContrast = -1
+    private var uSoocHighlights = -1
+    private var uSoocShadows = -1
+    private var uSoocWhites = -1
+    private var uSoocBlacks = -1
+    private var uSoocVibrance = -1
+    private var uSoocTemp = -1
+    private var uSoocTint = -1
+    private var uSoocFade = -1
+    private var uSoocMist = -1
+    private var uSoocMicroContrast = -1
+    private var uSoocNoiseReduction = -1
+    private var uHslHue = -1
+    private var uHslSat = -1
+    private var uHslLum = -1
+
     private val quadVertices: FloatBuffer = createFloatBuffer(
-        floatArrayOf(
-            -1f, -1f,
-            1f, -1f,
-            -1f, 1f,
-            1f, 1f
-        )
+        floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
     )
 
     private val quadTexCoords: FloatBuffer = createFloatBuffer(
-        floatArrayOf(
-            0f, 0f,
-            1f, 0f,
-            0f, 1f,
-            1f, 1f
-        )
+        floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
     )
 
     fun updateParams(params: GlRenderParams) {
@@ -155,6 +168,24 @@ class CameraGLRenderer(
         uZebraEnabled = GLES20.glGetUniformLocation(programId, "uZebraEnabled")
         uZebraThreshold = GLES20.glGetUniformLocation(programId, "uZebraThreshold")
 
+        uSoocEnabled = GLES20.glGetUniformLocation(programId, "uSoocEnabled")
+        uSoocExposure = GLES20.glGetUniformLocation(programId, "uSoocExposure")
+        uSoocContrast = GLES20.glGetUniformLocation(programId, "uSoocContrast")
+        uSoocHighlights = GLES20.glGetUniformLocation(programId, "uSoocHighlights")
+        uSoocShadows = GLES20.glGetUniformLocation(programId, "uSoocShadows")
+        uSoocWhites = GLES20.glGetUniformLocation(programId, "uSoocWhites")
+        uSoocBlacks = GLES20.glGetUniformLocation(programId, "uSoocBlacks")
+        uSoocVibrance = GLES20.glGetUniformLocation(programId, "uSoocVibrance")
+        uSoocTemp = GLES20.glGetUniformLocation(programId, "uSoocTemp")
+        uSoocTint = GLES20.glGetUniformLocation(programId, "uSoocTint")
+        uSoocFade = GLES20.glGetUniformLocation(programId, "uSoocFade")
+        uSoocMist = GLES20.glGetUniformLocation(programId, "uSoocMist")
+        uSoocMicroContrast = GLES20.glGetUniformLocation(programId, "uSoocMicroContrast")
+        uSoocNoiseReduction = GLES20.glGetUniformLocation(programId, "uSoocNoiseReduction")
+        uHslHue = GLES20.glGetUniformLocation(programId, "uHslHue[0]")
+        uHslSat = GLES20.glGetUniformLocation(programId, "uHslSat[0]")
+        uHslLum = GLES20.glGetUniformLocation(programId, "uHslLum[0]")
+
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
         oesTextureId = textures[0]
@@ -204,6 +235,7 @@ class CameraGLRenderer(
 
         val p = renderParams
         val lp = p.libPatcher
+        val sooc = p.soocParams.scaledBy(p.soocIntensity)
         val elapsedSec = ((System.currentTimeMillis() - startTimeMs) % 100_000L) / 1000f
 
         GLES20.glUseProgram(programId)
@@ -220,7 +252,6 @@ class CameraGLRenderer(
         GLES20.glUniform1f(uLutIntensity, p.lutIntensity.coerceIn(0f, 1f))
 
         GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0)
-        // Anamorphic de-squeeze compresses vertical axis so wide cinema lenses display naturally.
         val scaleY = if (p.anamorphicFactor > 1.01f) (1f / p.anamorphicFactor).coerceIn(0.45f, 1f) else 1f
         GLES20.glUniform1f(uAnamorphicScaleY, scaleY)
 
@@ -229,11 +260,31 @@ class CameraGLRenderer(
         GLES20.glUniform1f(uShadowLift, (lp.shadowLift + p.shadowOffset * 0.45f).coerceIn(0f, 1f))
         GLES20.glUniform1f(uHighlightRolloff, lp.highlightRolloff)
         GLES20.glUniform1f(uSaturation, lp.saturation)
-        GLES20.glUniform1f(uSharpness, lp.sharpness)
-        GLES20.glUniform1f(uVignette, lp.vignette)
-        GLES20.glUniform1f(uFilmGrain, lp.filmGrain)
-        GLES20.glUniform1f(uWarmTint, p.warmTint)
+        GLES20.glUniform1f(uSharpness, maxOf(lp.sharpness, sooc.sharpness))
+        GLES20.glUniform1f(uVignette, maxOf(lp.vignette, sooc.vignette))
+        GLES20.glUniform1f(uFilmGrain, maxOf(lp.filmGrain, sooc.grain))
+        GLES20.glUniform1f(uWarmTint, p.warmTint + lp.temperatureBias * 0.6f)
         GLES20.glUniform1f(uTime, elapsedSec)
+
+        if (uSoocEnabled >= 0) {
+            GLES20.glUniform1f(uSoocEnabled, if (p.soocEnabled && p.soocIntensity > 0.01f) 1f else 0f)
+            GLES20.glUniform1f(uSoocExposure, sooc.exposure)
+            GLES20.glUniform1f(uSoocContrast, sooc.contrast)
+            GLES20.glUniform1f(uSoocHighlights, sooc.highlights)
+            GLES20.glUniform1f(uSoocShadows, sooc.shadows)
+            GLES20.glUniform1f(uSoocWhites, sooc.whites)
+            GLES20.glUniform1f(uSoocBlacks, sooc.blacks)
+            GLES20.glUniform1f(uSoocVibrance, sooc.vibrance + lp.vibrance * 0.5f)
+            GLES20.glUniform1f(uSoocTemp, sooc.temperature)
+            GLES20.glUniform1f(uSoocTint, sooc.tint + lp.tintBias * 0.6f)
+            GLES20.glUniform1f(uSoocFade, sooc.fade)
+            GLES20.glUniform1f(uSoocMist, sooc.mist)
+            GLES20.glUniform1f(uSoocMicroContrast, sooc.microContrast)
+            GLES20.glUniform1f(uSoocNoiseReduction, sooc.noiseReduction)
+            if (uHslHue >= 0) GLES20.glUniform1fv(uHslHue, 8, sooc.toFlatHslHueArray(), 0)
+            if (uHslSat >= 0) GLES20.glUniform1fv(uHslSat, 8, sooc.toFlatHslSatArray(), 0)
+            if (uHslLum >= 0) GLES20.glUniform1fv(uHslLum, 8, sooc.toFlatHslLumArray(), 0)
+        }
 
         GLES20.glUniform1f(uPeakingEnabled, if (p.peakingEnabled) 1f else 0f)
         GLES20.glUniform1f(uPeakingSensitivity, p.peakingSensitivity)
@@ -263,13 +314,12 @@ class CameraGLRenderer(
         val width = s * s
         val height = s
         val rgba = ByteBuffer.allocateDirect(width * height * 4)
-        var srcIdx = 0
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val b = x / s
                 val r = x % s
                 val g = y
-                srcIdx = ((b * s + g) * s + r) * 3
+                val srcIdx = ((b * s + g) * s + r) * 3
                 val rv = (lut.rgbData[srcIdx] * 255f).toInt().coerceIn(0, 255).toByte()
                 val gv = (lut.rgbData[srcIdx + 1] * 255f).toInt().coerceIn(0, 255).toByte()
                 val bv = (lut.rgbData[srcIdx + 2] * 255f).toInt().coerceIn(0, 255).toByte()

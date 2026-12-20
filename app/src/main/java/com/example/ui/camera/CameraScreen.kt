@@ -60,16 +60,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import com.example.camera.AudioLevelMonitor
 import com.example.camera.CameraManager
 import com.example.camera.OrientationAndLevelMonitor
+import com.example.camera.RackFocusController
 import com.example.data.model.CameraMode
 import com.example.data.model.GCamPresets
+import com.example.data.model.MainTab
 import com.example.gl.CameraGLSurfaceView
 import com.example.gl.GlRenderParams
+import com.example.ui.camera.components.AiCompositionOverlay
 import com.example.ui.camera.components.AudioVuMeter
 import com.example.ui.camera.components.BottomControlDeck
 import com.example.ui.camera.components.CinemaAssistSheet
@@ -84,6 +84,7 @@ import com.example.ui.camera.components.LibPatcherSheet
 import com.example.ui.camera.components.LutSelectorSheet
 import com.example.ui.camera.components.QuickSettingsSheet
 import com.example.ui.camera.components.SlateEditorDialog
+import com.example.ui.camera.components.SoocEditorSheet
 import com.example.ui.camera.components.TopControlBar
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CinemaAmber
@@ -93,10 +94,14 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureBlack
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
+    onSelectMainTab: (MainTab) -> Unit,
     onOpenGallery: () -> Unit
 ) {
     val context = LocalContext.current
@@ -123,13 +128,24 @@ fun CameraScreen(
         }
     }
 
+    val rackFocusController = remember(cameraManager) {
+        RackFocusController(
+            applyFocusDistance = { dist ->
+                cameraManager.setManualFocusDistance(dist)
+                viewModel.updateFocusDistance(dist)
+            },
+            onProgress = { pulling, target ->
+                viewModel.setRackFocusProgress(pulling, target)
+            }
+        )
+    }
+
     val audioMonitor = remember(scope) {
         AudioLevelMonitor(scope) { left, right, peak ->
             viewModel.updateAudioLevel(left, right, peak)
         }
     }
 
-    // SAF Launchers for GCam JSON Import/Export & Cinema .cube LUT import
     val importJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(viewModel::importConfigJson) }
@@ -163,13 +179,12 @@ fun CameraScreen(
         isCameraReady = cameraManager.initialize()
     }
 
-    // Manage AudioRecord VU monitor cleanly in VIDEO mode when mic permission granted and not recording.
-    LaunchedEffect(state.currentMode, state.isMicEnabled, state.isRecording) {
+    LaunchedEffect(state.currentMode, state.isMicEnabled, state.isRecording, state.settings.showVuMeter) {
         val hasAudio = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (state.currentMode == CameraMode.VIDEO && state.isMicEnabled && hasAudio && !state.isRecording) {
+        if (state.currentMode == CameraMode.VIDEO && state.isMicEnabled && state.settings.showVuMeter && hasAudio && !state.isRecording) {
             audioMonitor.start()
         } else {
             audioMonitor.stop()
@@ -183,12 +198,12 @@ fun CameraScreen(
                 cameraManager.currentTargetRotation = surfaceRot
                 viewModel.updateDeviceRotation(iconDeg)
             },
-            onLevelChanged = { rollDeg, aligned ->
-                if (aligned && !wasLevelAligned && state.settings.showHorizonLevel) {
+            onLevelChanged = { rollDeg, pitchDeg, aligned ->
+                if (aligned && !wasLevelAligned && state.settings.showHorizonLevel && state.settings.hapticEnabled) {
                     rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
                 wasLevelAligned = aligned
-                viewModel.updateHorizonLevel(rollDeg, aligned)
+                viewModel.updateHorizonLevel(rollDeg, pitchDeg, aligned)
             }
         )
         val lifecycleObserver = LifecycleEventObserver { _, event ->
@@ -203,6 +218,7 @@ fun CameraScreen(
         glSurfaceView.onResume()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            rackFocusController.cancel()
             monitor.stop()
             audioMonitor.stop()
             glSurfaceView.onPause()
@@ -211,7 +227,6 @@ fun CameraScreen(
         }
     }
 
-    // Bind CameraX to the OpenGL ES SurfaceTexture whenever mode/lens/ratio/quality/histogram/livePhoto change
     LaunchedEffect(
         isCameraReady,
         glSurfaceTexture,
@@ -220,7 +235,8 @@ fun CameraScreen(
         state.settings.aspectRatio,
         state.settings.videoQuality,
         state.settings.showHistogram,
-        state.settings.enableLivePhoto
+        state.settings.enableLivePhoto,
+        state.settings.enableMirrorless
     ) {
         val surfaceTex = glSurfaceTexture ?: return@LaunchedEffect
         if (!isCameraReady) return@LaunchedEffect
@@ -240,7 +256,7 @@ fun CameraScreen(
         )
     }
 
-    // Push live GLSL parameters to GPU renderer
+    // Push live GLSL parameters incl. SOOC & 8-channel HSL
     LaunchedEffect(
         state.libPatcher,
         state.activeProfileWarmTint,
@@ -251,7 +267,9 @@ fun CameraScreen(
         state.settings.peakingSensitivity,
         state.settings.zebraEnabled,
         state.settings.zebraThreshold,
-        state.settings.anamorphicFactor
+        state.settings.anamorphicFactor,
+        state.activeSoocParams,
+        state.settings.soocIntensity
     ) {
         glSurfaceView.updateRenderParams(
             GlRenderParams(
@@ -264,12 +282,14 @@ fun CameraScreen(
                 peakingColorRgb = state.settings.peakingColor.rgb,
                 zebraEnabled = state.settings.zebraEnabled,
                 zebraThreshold = state.settings.zebraThreshold,
-                anamorphicFactor = state.settings.anamorphicFactor.factor
+                anamorphicFactor = state.settings.anamorphicFactor.factor,
+                soocEnabled = true,
+                soocParams = state.activeSoocParams,
+                soocIntensity = state.settings.soocIntensity
             )
         )
     }
 
-    // Push active 3D LUT texture to GPU renderer
     LaunchedEffect(state.activeLutData) {
         glSurfaceView.setLut(state.activeLutData)
     }
@@ -354,8 +374,8 @@ fun CameraScreen(
         }
     }
 
-    val activeProfile = remember(state.settings.activeProfileId, state.customProfiles) {
-        GCamPresets.findById(state.settings.activeProfileId, state.customProfiles)
+    val activeProfile = remember(state.settings.activeProfileId, state.customProfiles, state.builtInProfiles) {
+        GCamPresets.findById(state.settings.activeProfileId, state.customProfiles, state.builtInProfiles)
     }
     val profileShortTag = remember(activeProfile.name) {
         activeProfile.name.split(" ").firstOrNull()?.take(6)?.uppercase() ?: "CFG"
@@ -397,8 +417,6 @@ fun CameraScreen(
             modifier = Modifier.zIndex(10f)
         )
 
-        // Viewfinder with OpenGL ES GPU pipeline + overlays strictly bounded so GLSurfaceView
-        // can NEVER overlap TopControlBar or BottomControlDeck.
         BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -443,13 +461,18 @@ fun CameraScreen(
                                     val yf = offset.y / viewfinderSize.height
                                     cameraManager.focusAtNormalizedPoint(xf, yf, lockAeAf = false)
                                     viewModel.showFocusReticle(xf, yf, locked = false)
+                                    if (state.currentMode == CameraMode.PORTRAIT) {
+                                        viewModel.setPortraitFocusPoint(xf, yf)
+                                    }
                                 }
                             },
                             onLongPress = { offset ->
                                 if (viewfinderSize.width > 0 && viewfinderSize.height > 0) {
                                     val xf = offset.x / viewfinderSize.width
                                     val yf = offset.y / viewfinderSize.height
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (state.settings.hapticEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
                                     cameraManager.focusAtNormalizedPoint(xf, yf, lockAeAf = true)
                                     viewModel.showFocusReticle(xf, yf, locked = true)
                                 }
@@ -462,16 +485,13 @@ fun CameraScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Viewfinder-only Cinema Frame Guides
                 FrameGuidesOverlay(
                     guide = state.settings.frameGuide,
                     maskOpacity = state.settings.frameGuideOpacity
                 )
 
-                // Composition Grid Overlay
                 GridOverlay(gridMode = state.settings.gridMode)
 
-                // Virtual Horizon Level
                 if (state.settings.showHorizonLevel) {
                     HorizonLevelOverlay(
                         rollAngleDeg = state.rollAngleDeg,
@@ -479,14 +499,25 @@ fun CameraScreen(
                     )
                 }
 
-                // Dual On-Screen Sliders Focus Reticle (Shadows Left + EV Right)
+                // Live-only Doka AI Composition Overlay
+                AiCompositionOverlay(
+                    state = state.aiFraming,
+                    onContinueZoom = {
+                        val z = state.aiFraming.advice?.suggestedZoom ?: 2f
+                        viewModel.setZoomRatio(z)
+                        cameraManager.setZoomRatio(z)
+                    },
+                    onApplySuggestedPreset = viewModel::applyAiSuggestedPreset,
+                    onUndoPreset = viewModel::undoAiSuggestedPreset,
+                    onDismiss = viewModel::stopAiFraming
+                )
+
                 FocusReticleOverlay(
                     focusState = state.focusReticle,
                     onEvDrag = viewModel::dragFocusEv,
                     onShadowDrag = viewModel::dragFocusShadows
                 )
 
-                // GCam Floating Edge Toggles (Photo / Pro / Night modes)
                 if (state.currentMode != CameraMode.VIDEO) {
                     GCamFloatingControls(
                         hdrMode = state.settings.hdrMode,
@@ -503,8 +534,7 @@ fun CameraScreen(
                     )
                 }
 
-                // Live Audio VU Meter (Video mode)
-                if (state.currentMode == CameraMode.VIDEO) {
+                if (state.currentMode == CameraMode.VIDEO && state.settings.showVuMeter) {
                     AudioVuMeter(
                         leftDb = state.audioLeftDb,
                         rightDb = state.audioRightDb,
@@ -516,7 +546,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Real-time Histogram in Pro Mode
                 if (state.currentMode == CameraMode.PRO && state.settings.showHistogram) {
                     HistogramOverlay(
                         bins = state.histogramBins,
@@ -524,7 +553,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Live Photo 3s recording / Stacking HDR+ indicator / Status banner
                 val bannerText = when {
                     state.isRecordingLivePhoto -> "LIVE · ${state.livePhotoSecondsRemaining}s"
                     state.isStackingHdr -> stringResource(R.string.gcam_stacking_msg)
@@ -552,7 +580,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Timer Countdown Center Display
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.countdownRemaining > 0,
                     enter = fadeIn(),
@@ -567,7 +594,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Fast Shutter Flash (< 120ms)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.showShutterFlash,
                     enter = fadeIn(),
@@ -590,7 +616,14 @@ fun CameraScreen(
                     if (!hasAudio) audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
+            onSelectMainTab = onSelectMainTab,
             onToggleFilterStrip = viewModel::toggleFilterStrip,
+            onToggleFilmStrip = viewModel::toggleFilmStripQuick,
+            onOpenSoocEditor = { viewModel.toggleSoocSheet(true) },
+            onSelectSoocPreset = viewModel::selectSoocPreset,
+            onToggleAiFraming = {
+                viewModel.toggleAiFraming { cb -> cameraManager.captureSmallBitmapForAi(cb) }
+            },
             onSelectFilter = viewModel::selectFilter,
             onFilterIntensityChange = {
                 viewModel.setFilterIntensity(it)
@@ -619,6 +652,19 @@ fun CameraScreen(
             onOpenLutSheet = { viewModel.toggleLutSheet(true) },
             onOpenCinemaAssist = { viewModel.toggleCinemaAssistSheet(true) },
             onOpenSlateDialog = { viewModel.toggleSlateDialog(true) },
+            onApertureChange = viewModel::setSimulatedAperture,
+            onBokehShapeChange = viewModel::setBokehShape,
+            onMarkRackA = viewModel::markRackPointA,
+            onMarkRackB = viewModel::markRackPointB,
+            onPullRackA = {
+                val target = state.rackFocus.pointA ?: return@BottomControlDeck
+                rackFocusController.pull(scope, state.proSettings.focusDistance, target, state.rackFocus.durationSec, "A")
+            },
+            onPullRackB = {
+                val target = state.rackFocus.pointB ?: return@BottomControlDeck
+                rackFocusController.pull(scope, state.proSettings.focusDistance, target, state.rackFocus.durationSec, "B")
+            },
+            onCycleRackDuration = viewModel::cycleRackDuration,
             onShutterClick = { viewModel.triggerTimerOrAction(performShutterAction) },
             onPauseResumeClick = {
                 if (state.isRecordingPaused) cameraManager.resumeRecording()
@@ -693,6 +739,20 @@ fun CameraScreen(
             onIntensityChange = viewModel::setLutIntensity,
             onImportCubeLut = { importCubeLauncher.launch(arrayOf("*/*")) },
             onDismiss = { viewModel.toggleLutSheet(false) }
+        )
+    }
+
+    if (state.showSoocSheet) {
+        SoocEditorSheet(
+            activeSoocId = state.settings.activeSoocId,
+            soocIntensity = state.settings.soocIntensity,
+            params = state.activeSoocParams,
+            customRecipes = state.customSoocRecipes,
+            onSelectPreset = viewModel::selectSoocPreset,
+            onIntensityChange = viewModel::updateSoocIntensity,
+            onParamsChange = viewModel::updateSoocParams,
+            onSaveRecipe = viewModel::saveCustomSoocRecipe,
+            onDismiss = { viewModel.toggleSoocSheet(false) }
         )
     }
 

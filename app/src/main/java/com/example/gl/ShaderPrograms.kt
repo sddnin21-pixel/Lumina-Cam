@@ -43,6 +43,8 @@ object ShaderPrograms {
         uniform float uZebraEnabled;
         uniform float uZebraThreshold;
 
+        ${SoocColorShader.UNIFORMS_GLSL}
+
         float lumOf(vec3 c) {
             return dot(c, vec3(0.2126, 0.7152, 0.0722));
         }
@@ -50,6 +52,8 @@ object ShaderPrograms {
         float hashNoise(vec2 p) {
             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
         }
+
+        ${SoocColorShader.FUNCTIONS_GLSL}
 
         vec3 sampleLut3D(vec3 color) {
             float size = uLutSize;
@@ -74,11 +78,12 @@ object ShaderPrograms {
 
         vec3 applyColorGrade(vec3 base, vec2 uv, vec3 north, vec3 south, vec3 east, vec3 west) {
             vec3 color = base;
+            vec3 blur = (north + south + east + west) * 0.25;
 
-            // Subtle unsharp-mask sharpness
-            if (uSharpness > 0.005) {
-                vec3 blur = (north + south + east + west) * 0.25;
-                color = clamp(color + (color - blur) * (uSharpness * 1.4), 0.0, 1.0);
+            // Subtle unsharp-mask sharpness (Lib Patcher + SOOC detail)
+            float totalSharp = clamp(uSharpness, 0.0, 1.0);
+            if (totalSharp > 0.005) {
+                color = clamp(color + (color - blur) * (totalSharp * 1.4), 0.0, 1.0);
             }
 
             // Warm / cool tint shift
@@ -109,6 +114,9 @@ object ShaderPrograms {
                 float nl = lumOf(color);
                 color = clamp(mix(vec3(nl), color, 1.0 + uSaturation * 0.85), 0.0, 1.0);
             }
+
+            // SOOC Tone + 8-channel HSL + FX (Fade, Mist, Micro-Contrast, NR)
+            color = applySoocGrade(color, blur);
 
             // 3D LUT blending
             if (uLutEnabled > 0.5 && uLutIntensity > 0.005 && uLutSize > 1.5) {
@@ -181,9 +189,12 @@ object ShaderPrograms {
         varying vec2 vTexCoord;
         uniform sampler2D uCameraTexture;
         $SHARED_FRAGMENT_BODY
+        ${OpticalBokehShader.UNIFORMS_GLSL}
+        ${OpticalBokehShader.FUNCTIONS_GLSL}
         void main() {
             vec2 uv = clamp(vTexCoord, 0.0, 1.0);
-            vec3 base = texture2D(uCameraTexture, uv).rgb;
+            vec3 rawBase = texture2D(uCameraTexture, uv).rgb;
+            vec3 base = applyOpticalBokeh(uCameraTexture, uv, rawBase, uTexelSize);
             vec3 n = texture2D(uCameraTexture, clamp(uv + vec2(0.0, uTexelSize.y), 0.0, 1.0)).rgb;
             vec3 s = texture2D(uCameraTexture, clamp(uv - vec2(0.0, uTexelSize.y), 0.0, 1.0)).rgb;
             vec3 e = texture2D(uCameraTexture, clamp(uv + vec2(uTexelSize.x, 0.0), 0.0, 1.0)).rgb;
