@@ -108,6 +108,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val exportBackupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json")
+                ) { uri -> uri?.let(cameraViewModel::exportFullBackup) }
+
+                val importBackupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri -> uri?.let(cameraViewModel::importFullBackup) }
+
                 val uiState by cameraViewModel.uiState.collectAsStateWithLifecycle()
 
                 if (!hasCameraPermission) {
@@ -152,6 +160,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleRaw = cameraViewModel::setRawEnabled,
                                 onToggleLivePhoto = cameraViewModel::setLivePhotoEnabled,
                                 onToggleQrScan = cameraViewModel::setQrScanEnabled,
+                                onToggleQrAutoZoom = cameraViewModel::setQrAutoZoomEnabled,
                                 onSelectCodec = cameraViewModel::setVideoCodec,
                                 onToggleVuMeter = cameraViewModel::setVuMeterEnabled,
                                 onToggleShutterSound = cameraViewModel::setShutterSoundEnabled,
@@ -161,7 +170,9 @@ class MainActivity : ComponentActivity() {
                                 onOpenConfigs = { cameraViewModel.toggleConfigSheet(true) },
                                 onOpenLuts = { cameraViewModel.toggleLutSheet(true) },
                                 onOpenSooc = { cameraViewModel.toggleSoocSheet(true) },
-                                onClearCache = cameraViewModel::clearCache
+                                onClearCache = cameraViewModel::clearCache,
+                                onExportBackup = { exportBackupLauncher.launch("lumina_cam_backup.json") },
+                                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) }
                             )
 
                             val activeProfile = GCamPresets.findById(

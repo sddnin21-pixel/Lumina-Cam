@@ -10,11 +10,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +57,10 @@ fun ProControlsPanel(
     onShutterChange: (Long) -> Unit,
     onFocusChange: (Float) -> Unit,
     onWbChange: (WhiteBalancePreset) -> Unit,
+    onWbKelvinChange: (Int) -> Unit = {},
+    onWbTintChange: (Float) -> Unit = {},
+    onToggleAeLock: () -> Unit = {},
+    onToggleWbLock: () -> Unit = {},
     onToggleRaw: () -> Unit,
     onResetAuto: () -> Unit,
     modifier: Modifier = Modifier
@@ -146,42 +154,77 @@ fun ProControlsPanel(
                         )
                     }
                     ProControlTab.WB -> {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            WhiteBalancePreset.entries.forEach { preset ->
-                                val selected = preset == proSettings.whiteBalance
-                                Surface(
-                                    color = if (selected) AmberGold.copy(alpha = 0.2f) else Color.Transparent,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = if (selected) BorderStroke(0.8.dp, AmberGold) else null,
-                                    modifier = Modifier.clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onWbChange(preset)
-                                    }
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                WhiteBalancePreset.entries.forEach { preset ->
+                                    val selected = !proSettings.isManualWb && preset == proSettings.whiteBalance
+                                    Surface(
+                                        color = if (selected) AmberGold.copy(alpha = 0.2f) else Color.Transparent,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = if (selected) BorderStroke(0.8.dp, AmberGold) else null,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onWbChange(preset)
+                                            }
                                     ) {
-                                        Text(
-                                            text = preset.shortLabel,
-                                            style = TelemetryTextStyle.copy(
-                                                color = if (selected) AmberGold else TextPrimary,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = preset.shortLabel,
+                                                style = TelemetryTextStyle.copy(
+                                                    color = if (selected) AmberGold else TextPrimary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
                                             )
-                                        )
-                                        Text(
-                                            text = stringResource(preset.labelRes),
-                                            color = if (selected) AmberGold else TextSecondary,
-                                            fontSize = 9.sp
-                                        )
+                                            Text(
+                                                text = stringResource(preset.labelRes),
+                                                color = if (selected) AmberGold else TextSecondary,
+                                                fontSize = 9.sp
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("K", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Slider(
+                                    value = proSettings.wbKelvin.toFloat().coerceIn(2000f, 10000f),
+                                    onValueChange = { onWbKelvinChange((it / 100f).roundToInt() * 100) },
+                                    valueRange = 2000f..10000f,
+                                    colors = SliderDefaults.colors(thumbColor = AmberGold, activeTrackColor = AmberGold),
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(24.dp)
+                                )
+                                Text(
+                                    "${proSettings.wbKelvin}K",
+                                    style = TelemetryTextStyle.copy(color = AmberGold, fontSize = 10.sp)
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("T", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Slider(
+                                    value = proSettings.wbTint.coerceIn(-1f, 1f),
+                                    onValueChange = onWbTintChange,
+                                    valueRange = -1f..1f,
+                                    colors = SliderDefaults.colors(thumbColor = AmberGold, activeTrackColor = AmberGold),
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(24.dp)
+                                )
+                                Text(
+                                    String.format(Locale.US, "%+.0f", proSettings.wbTint * 100f),
+                                    style = TelemetryTextStyle.copy(color = AmberGold, fontSize = 10.sp)
+                                )
                             }
                         }
                     }
@@ -233,10 +276,30 @@ fun ProControlsPanel(
                 )
                 ProPill(
                     label = stringResource(R.string.pro_wb),
-                    value = proSettings.whiteBalance.shortLabel,
-                    isActive = activeTab == ProControlTab.WB || proSettings.whiteBalance != WhiteBalancePreset.AUTO,
+                    value = if (proSettings.isManualWb) "${proSettings.wbKelvin}K" else proSettings.whiteBalance.shortLabel,
+                    isActive = activeTab == ProControlTab.WB || proSettings.isManualWb || proSettings.whiteBalance != WhiteBalancePreset.AUTO,
                     onClick = { onSelectTab(if (activeTab == ProControlTab.WB) ProControlTab.NONE else ProControlTab.WB) },
                     modifier = Modifier.testTag("pro_wb_pill")
+                )
+                ProPill(
+                    label = "AE-L",
+                    value = if (proSettings.isAeLocked) "ON" else "OFF",
+                    isActive = proSettings.isAeLocked,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleAeLock()
+                    },
+                    modifier = Modifier.testTag("pro_ael_pill")
+                )
+                ProPill(
+                    label = "WB-L",
+                    value = if (proSettings.isWbLocked) "ON" else "OFF",
+                    isActive = proSettings.isWbLocked,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleWbLock()
+                    },
+                    modifier = Modifier.testTag("pro_wbl_pill")
                 )
                 if (capabilities.minFocusDistance > 0f) {
                     ProPill(

@@ -89,6 +89,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var bannerJob: Job? = null
     private var reticleClearJob: Job? = null
     private var qrAutoHideJob: Job? = null
+    private var zoomAnimJob: Job? = null
+    private var lastQrAutoZoomPayload: String? = null
+    private var lastQrAutoZoomMs: Long = 0L
     private var aiFramingJob: Job? = null
     private var aiSessionToken: Long = 0L
     private var lastAiCallMs: Long = 0L
@@ -120,9 +123,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val activeProfile = GCamPresets.findById(initial.activeProfileId, customs, builtIns)
             val activeSooc = SoocPresets.findById(initial.activeSoocId, customRecipes)
             val customLuts = configRepo.loadCustomLutList()
+            val customRigs = configRepo.loadCustomRigPresets()
             val lutData = configRepo.resolveLutData(initial.activeLutId)
             val aiCfg = aiSettingsRepo.configFlow.first()
             val cacheBytes = configRepo.getCacheSizeBytes()
+            val audioDevs = com.example.camera.AudioDeviceHelper.listInputDevices(app)
 
             _uiState.update {
                 it.copy(
@@ -132,6 +137,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     builtInProfiles = builtIns,
                     customProfiles = customs,
                     customSoocRecipes = customRecipes,
+                    videoRigPresets = com.example.data.model.VideoRigPreset.BUILT_INS + customRigs,
                     activeSoocParams = activeSooc.params,
                     libPatcher = activeProfile.libPatcher,
                     activeProfileWarmTint = activeProfile.warmTint,
@@ -140,7 +146,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     aiConfig = aiCfg,
                     hasApiKey = aiSettingsRepo.hasApiKey(),
                     apiKeyMasked = aiSettingsRepo.getMaskedApiKey(),
-                    cacheSizeBytes = cacheBytes
+                    cacheSizeBytes = cacheBytes,
+                    audioInputDevices = audioDevs
                 )
             }
             launch {
@@ -291,10 +298,50 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setZoomRatio(ratio: Float) {
+    fun setZoomRatio(ratio: Float, fromUser: Boolean = true) {
+        if (fromUser) zoomAnimJob?.cancel()
         val caps = _uiState.value.capabilities
         _uiState.update {
-            it.copy(zoomRatio = ratio.coerceIn(caps.minZoom, caps.maxZoom.coerceAtLeast(caps.minZoom)))
+            it.copy(
+                zoomRatio = ratio.coerceIn(caps.minZoom, caps.maxZoom.coerceAtLeast(caps.minZoom)),
+                qrAutoZoomApplied = if (fromUser) false else it.qrAutoZoomApplied
+            )
+        }
+    }
+
+    /** Smooth animated optical/digital zoom transition for rotary presets & QR auto-zoom. */
+    fun animateZoomTo(
+        targetRatio: Float,
+        applyHardwareZoom: (Float) -> Unit,
+        durationMs: Long = 280L,
+        markQrAutoZoom: Boolean = false
+    ) {
+        zoomAnimJob?.cancel()
+        val caps = _uiState.value.capabilities
+        val start = _uiState.value.zoomRatio
+        val end = targetRatio.coerceIn(caps.minZoom, caps.maxZoom.coerceAtLeast(caps.minZoom))
+        if (abs(end - start) < 0.02f) {
+            setZoomRatio(end, fromUser = !markQrAutoZoom)
+            applyHardwareZoom(end)
+            return
+        }
+        zoomAnimJob = viewModelScope.launch {
+            val steps = 14
+            val stepDelay = (durationMs / steps).coerceAtLeast(12L)
+            for (i in 1..steps) {
+                val t = i.toFloat() / steps
+                // Smooth cubic ease-out for flagship lens-switch feel
+                val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                val value = start + (end - start) * eased
+                _uiState.update {
+                    it.copy(
+                        zoomRatio = value,
+                        qrAutoZoomApplied = if (markQrAutoZoom) true else it.qrAutoZoomApplied
+                    )
+                }
+                applyHardwareZoom(value)
+                delay(stepDelay)
+            }
         }
     }
 
@@ -829,8 +876,48 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateWhiteBalance(preset: WhiteBalancePreset) {
         _uiState.update {
-            it.copy(proSettings = it.proSettings.copy(whiteBalance = preset, wbKelvin = preset.kelvin))
+            it.copy(
+                proSettings = it.proSettings.copy(
+                    whiteBalance = preset,
+                    isManualWb = false,
+                    wbKelvin = preset.kelvin
+                )
+            )
         }
+    }
+
+    fun updateWbKelvin(kelvin: Int) {
+        _uiState.update {
+            it.copy(
+                proSettings = it.proSettings.copy(
+                    isManualWb = true,
+                    wbKelvin = kelvin.coerceIn(2000, 10000)
+                )
+            )
+        }
+    }
+
+    fun updateWbTint(tint: Float) {
+        _uiState.update {
+            it.copy(
+                proSettings = it.proSettings.copy(
+                    isManualWb = true,
+                    wbTint = tint.coerceIn(-1f, 1f)
+                )
+            )
+        }
+    }
+
+    fun toggleAeLock() {
+        val next = !_uiState.value.proSettings.isAeLocked
+        _uiState.update { it.copy(proSettings = it.proSettings.copy(isAeLocked = next)) }
+        showBanner(if (next) "Đã khóa AE" else "Đã mở khóa AE")
+    }
+
+    fun toggleWbLock() {
+        val next = !_uiState.value.proSettings.isWbLocked
+        _uiState.update { it.copy(proSettings = it.proSettings.copy(isWbLocked = next)) }
+        showBanner(if (next) "Đã khóa AWB" else "Đã mở khóa AWB")
     }
 
     fun resetProToAuto() {
@@ -855,11 +942,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         viewModelScope.launch {
+            val lutData = configRepo.resolveLutData(profile.linkedLutId)
             settingsRepo.updateActiveProfileId(profile.id)
             settingsRepo.updateActiveSoocId(sooc.id)
             settingsRepo.updateDefaultFilter(profile.linkedFilterId, _uiState.value.filterIntensity)
+            settingsRepo.updateActiveLutId(profile.linkedLutId)
+            settingsRepo.updateLutIntensity(profile.lutIntensity.coerceIn(0f, 1f))
+            _uiState.update { it.copy(activeLutData = lutData) }
         }
-        showBanner("Profile: ${profile.name}")
+        val lutSuffix = if (profile.linkedLutId != com.example.data.model.BuiltInLuts.ID_NONE) " + LUT" else ""
+        showBanner("Profile: ${profile.name}$lutSuffix")
     }
 
     fun updateLibPatcher(params: LibPatcherParams) {
@@ -970,6 +1062,183 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setMirrorlessEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateMirrorless(enabled) }
     fun setHiResEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateHiRes(enabled) }
     fun setVideoCodec(codec: VideoCodecOption) = viewModelScope.launch { settingsRepo.updateVideoCodec(codec) }
+    fun setRecordLutToVideo(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateRecordLutToVideo(enabled) }
+        showBanner(if (enabled) "Ghi LUT vào clip: BẬT" else "Ghi LUT vào clip: TẮT")
+    }
+    fun setVideoDynamicRange(range: com.example.data.model.VideoDynamicRangeOption) =
+        viewModelScope.launch { settingsRepo.updateVideoDynamicRange(range) }
+    fun setVideoBitrate(bitrate: com.example.data.model.VideoBitrateOption) =
+        viewModelScope.launch { settingsRepo.updateVideoBitrate(bitrate) }
+    fun setFalseColorEnabled(enabled: Boolean) =
+        viewModelScope.launch { settingsRepo.updateFalseColorEnabled(enabled) }
+    fun setWaveformEnabled(enabled: Boolean) =
+        viewModelScope.launch { settingsRepo.updateWaveformEnabled(enabled) }
+    fun setShutterAngleDeg(angle: Int) {
+        val clamped = angle.coerceIn(45, 360)
+        viewModelScope.launch { settingsRepo.updateShutterAngleDeg(clamped) }
+        val fps = _uiState.value.settings.videoFps.fps
+        val ns = com.example.camera.ManualWbHelper.shutterAngleToExposureNs(clamped, fps)
+        _uiState.update { it.copy(proSettings = it.proSettings.copy(isManualShutter = true, shutterSpeedNs = ns)) }
+    }
+    fun setMicGainDb(gainDb: Float) = viewModelScope.launch { settingsRepo.updateMicGainDb(gainDb) }
+    fun setWindReductionEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateWindReduction(enabled) }
+    fun setPreferredAudioDeviceId(id: Int) = viewModelScope.launch { settingsRepo.updatePreferredAudioDeviceId(id) }
+    fun refreshAudioDevices() {
+        val list = com.example.camera.AudioDeviceHelper.listInputDevices(app)
+        _uiState.update { it.copy(audioInputDevices = list) }
+    }
+    fun setSlateNamingTemplate(template: String) = viewModelScope.launch { settingsRepo.updateSlateNamingTemplate(template) }
+    fun setSelectedPhysicalLensId(id: String?) = viewModelScope.launch { settingsRepo.updateSelectedPhysicalLensId(id) }
+    fun setAstroModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateAstroMode(enabled) }
+        showBanner(if (enabled) "Chế độ Thiên văn (Astro): BẬT" else "Chế độ Thiên văn: TẮT")
+    }
+    fun setQrAutoZoomEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateQrAutoZoomEnabled(enabled) }
+
+    // ---- Video Rig Presets (Tier 2 #9) ----
+    fun applyVideoRigPreset(preset: com.example.data.model.VideoRigPreset) {
+        viewModelScope.launch {
+            settingsRepo.updateVideoQuality(preset.videoQuality)
+            settingsRepo.updateVideoFps(preset.videoFps)
+            settingsRepo.updateVideoCodec(preset.videoCodec)
+            settingsRepo.updateVideoDynamicRange(preset.videoDynamicRange)
+            settingsRepo.updateVideoBitrate(preset.videoBitrate)
+            settingsRepo.updateShutterAngleDeg(preset.shutterAngleDeg)
+            settingsRepo.updateActiveLutId(preset.activeLutId)
+            settingsRepo.updateLutIntensity(preset.lutIntensity)
+            settingsRepo.updateRecordLutToVideo(preset.recordLutToVideo)
+            settingsRepo.updateFrameGuide(preset.frameGuide)
+            settingsRepo.updateAnamorphicFactor(preset.anamorphicFactor)
+            settingsRepo.updatePeakingEnabled(preset.peakingEnabled)
+            settingsRepo.updateZebraEnabled(preset.zebraEnabled)
+            settingsRepo.updateFalseColorEnabled(preset.falseColorEnabled)
+            settingsRepo.updateWaveformEnabled(preset.waveformEnabled)
+            settingsRepo.updateWindReduction(preset.windReductionEnabled)
+            settingsRepo.updateMicGainDb(preset.micGainDb)
+            settingsRepo.updateSlateNamingTemplate(preset.slateNamingTemplate)
+            val lutData = configRepo.resolveLutData(preset.activeLutId)
+            _uiState.update { it.copy(activeLutData = lutData) }
+            showBanner("Đã áp dụng rig: ${preset.name}")
+        }
+    }
+
+    fun saveCurrentVideoRigPreset(name: String) {
+        val s = _uiState.value.settings
+        val preset = com.example.data.model.VideoRigPreset(
+            id = "rig_${System.currentTimeMillis()}",
+            name = name.trim().ifBlank { "Rig ${System.currentTimeMillis() % 1000}" },
+            videoQuality = s.videoQuality,
+            videoFps = s.videoFps,
+            videoCodec = s.videoCodec,
+            videoDynamicRange = s.videoDynamicRange,
+            videoBitrate = s.videoBitrate,
+            shutterAngleDeg = s.shutterAngleDeg,
+            activeLutId = s.activeLutId,
+            lutIntensity = s.lutIntensity,
+            recordLutToVideo = s.recordLutToVideo,
+            frameGuide = s.frameGuide,
+            anamorphicFactor = s.anamorphicFactor,
+            peakingEnabled = s.peakingEnabled,
+            zebraEnabled = s.zebraEnabled,
+            falseColorEnabled = s.falseColorEnabled,
+            waveformEnabled = s.waveformEnabled,
+            windReductionEnabled = s.windReductionEnabled,
+            micGainDb = s.micGainDb,
+            slateNamingTemplate = s.slateNamingTemplate,
+            isCustom = true
+        )
+        viewModelScope.launch {
+            configRepo.saveCustomRigPreset(preset).fold(
+                onSuccess = {
+                    val custom = configRepo.loadCustomRigPresets()
+                    _uiState.update { it.copy(videoRigPresets = com.example.data.model.VideoRigPreset.BUILT_INS + custom) }
+                    showBanner("Đã lưu rig: ${preset.name}")
+                },
+                onFailure = { e -> showBanner("Lỗi lưu rig: ${e.localizedMessage}") }
+            )
+        }
+    }
+
+    fun importVideoRigPreset(uri: Uri) {
+        viewModelScope.launch {
+            configRepo.importRigPresetFromUri(uri).fold(
+                onSuccess = { imported ->
+                    val custom = configRepo.loadCustomRigPresets()
+                    _uiState.update { it.copy(videoRigPresets = com.example.data.model.VideoRigPreset.BUILT_INS + custom) }
+                    applyVideoRigPreset(imported)
+                },
+                onFailure = { e -> showBanner("Lỗi nhập rig JSON: ${e.localizedMessage}") }
+            )
+        }
+    }
+
+    fun exportCurrentVideoRigPreset(uri: Uri) {
+        val s = _uiState.value.settings
+        val snapshot = com.example.data.model.VideoRigPreset(
+            id = "export_${System.currentTimeMillis()}",
+            name = "Lumina Rig",
+            videoQuality = s.videoQuality,
+            videoFps = s.videoFps,
+            videoCodec = s.videoCodec,
+            videoDynamicRange = s.videoDynamicRange,
+            videoBitrate = s.videoBitrate,
+            shutterAngleDeg = s.shutterAngleDeg,
+            activeLutId = s.activeLutId,
+            lutIntensity = s.lutIntensity,
+            recordLutToVideo = s.recordLutToVideo,
+            frameGuide = s.frameGuide,
+            anamorphicFactor = s.anamorphicFactor,
+            peakingEnabled = s.peakingEnabled,
+            zebraEnabled = s.zebraEnabled,
+            falseColorEnabled = s.falseColorEnabled,
+            waveformEnabled = s.waveformEnabled,
+            windReductionEnabled = s.windReductionEnabled,
+            micGainDb = s.micGainDb,
+            slateNamingTemplate = s.slateNamingTemplate
+        )
+        viewModelScope.launch {
+            configRepo.exportRigPresetToUri(snapshot, uri).fold(
+                onSuccess = { showBanner("Đã xuất video rig JSON") },
+                onFailure = { e -> showBanner("Lỗi xuất rig: ${e.localizedMessage}") }
+            )
+        }
+    }
+
+    // ---- Full Settings Backup & Restore (Tier 4 #16) ----
+    fun exportFullBackup(uri: Uri) {
+        viewModelScope.launch {
+            configRepo.exportBackupToUri(_uiState.value.settings, uri).fold(
+                onSuccess = { showBanner("Đã sao lưu toàn bộ cài đặt (không gồm API Key)") },
+                onFailure = { e -> showBanner("Lỗi sao lưu: ${e.localizedMessage}") }
+            )
+        }
+    }
+
+    fun importFullBackup(uri: Uri) {
+        viewModelScope.launch {
+            configRepo.importBackupFromUri(uri).fold(
+                onSuccess = { bundle ->
+                    settingsRepo.restoreFromBackup(bundle.settings)
+                    val customs = configRepo.loadCustomProfiles()
+                    val recipes = configRepo.loadCustomSoocRecipes()
+                    val rigs = configRepo.loadCustomRigPresets()
+                    val lutData = configRepo.resolveLutData(bundle.settings.activeLutId)
+                    _uiState.update {
+                        it.copy(
+                            customProfiles = customs,
+                            customSoocRecipes = recipes,
+                            videoRigPresets = com.example.data.model.VideoRigPreset.BUILT_INS + rigs,
+                            activeLutData = lutData
+                        )
+                    }
+                    showBanner("Đã khôi phục cài đặt (+${bundle.customProfilesCount} profile, +${bundle.customRecipesCount} SOOC, +${bundle.customRigsCount} rig)")
+                },
+                onFailure = { e -> showBanner("Lỗi khôi phục: ${e.localizedMessage}") }
+            )
+        }
+    }
+
     fun setVuMeterEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateVuMeter(enabled) }
     fun setHapticEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateHapticEnabled(enabled) }
 
@@ -985,6 +1254,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateHistogram(bins: List<Float>) = _uiState.update { it.copy(histogramBins = bins) }
+    fun updateWaveform(data: List<Float>) = _uiState.update { it.copy(waveformData = data) }
+    fun updateThermalWarning(warning: com.example.data.model.ThermalWarningState?) =
+        _uiState.update { it.copy(thermalWarning = warning) }
     fun updateDeviceRotation(iconDeg: Int) = _uiState.update { it.copy(deviceRotationDeg = iconDeg) }
     fun updateHorizonLevel(rollDeg: Float, pitchDeg: Float, aligned: Boolean) = _uiState.update {
         val updatedAi = if (it.aiFraming.stage == AiFramingStage.GUIDING) {
@@ -1090,7 +1362,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) dismissQrDetection()
     }
 
-    fun onQrDetected(qr: QrDetectionState?) {
+    fun onQrDetected(qr: QrDetectionState?, applyHardwareZoom: (Float) -> Unit = {}) {
         val state = _uiState.value
         if (state.currentMode != CameraMode.PHOTO || !state.settings.enableQrScan) {
             if (state.qrDetection != null) dismissQrDetection()
@@ -1100,6 +1372,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             if (state.qrDetection != null && qrAutoHideJob?.isActive != true) {
                 qrAutoHideJob = viewModelScope.launch {
                     delay(2000L)
+                    lastQrAutoZoomPayload = null
                     _uiState.update { it.copy(qrDetection = null) }
                 }
             }
@@ -1122,11 +1395,31 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (!sameContent || !movedLittle) {
             _uiState.update { it.copy(qrDetection = qr) }
         }
+
+        // Gentle QR auto-zoom once per detected payload if code appears small/distant
+        val now = System.currentTimeMillis()
+        if (state.settings.enableQrAutoZoom &&
+            qr.rawValue != lastQrAutoZoomPayload &&
+            now - lastQrAutoZoomMs > 1800L
+        ) {
+            val targetZoom = com.example.camera.QrCodeActionHandler.computeQrAutoZoomTarget(
+                boxWidthFraction = qr.boxWidthFraction,
+                currentZoom = state.zoomRatio,
+                minZoom = state.capabilities.minZoom,
+                maxZoom = state.capabilities.maxZoom
+            )
+            if (targetZoom != null) {
+                lastQrAutoZoomPayload = qr.rawValue
+                lastQrAutoZoomMs = now
+                animateZoomTo(targetZoom, applyHardwareZoom, durationMs = 340L, markQrAutoZoom = true)
+            }
+        }
     }
 
     fun dismissQrDetection() {
         qrAutoHideJob?.cancel()
         qrAutoHideJob = null
+        lastQrAutoZoomPayload = null
         _uiState.update { it.copy(qrDetection = null) }
     }
 
@@ -1367,6 +1660,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         bannerJob?.cancel()
         reticleClearJob?.cancel()
         qrAutoHideJob?.cancel()
+        zoomAnimJob?.cancel()
         aiFramingJob?.cancel()
         pendingLiveSession?.let { runCatching { it.videoFile.delete() } }
         pendingLiveSession = null

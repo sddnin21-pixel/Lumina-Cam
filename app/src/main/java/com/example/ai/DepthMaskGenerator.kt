@@ -84,8 +84,9 @@ object DepthMaskGenerator {
                     if (nonZero < pixels.size * 0.03f) {
                         cont.resume(null)
                     } else {
+                        val refined = refineHairEdges(bitmap, pixels, w, h)
                         val out = createBitmap(w, h).apply {
-                            setPixels(pixels, 0, w, 0, 0, w, h)
+                            setPixels(refined, 0, w, 0, 0, w, h)
                         }
                         cont.resume(out)
                     }
@@ -119,6 +120,53 @@ object DepthMaskGenerator {
             )
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        return out
+    }
+
+    /**
+     * Fast 3x3 joint-bilateral edge refinement on semi-transparent hair/contour mask pixels
+     * (confidence in 0.08..0.92). Smooths jagged ML Kit segmentation edges while preserving
+     * sharp hair-to-background luminance boundaries.
+     */
+    fun refineHairEdges(guide: Bitmap, maskPixels: IntArray, w: Int, h: Int): IntArray {
+        val srcPx = IntArray(w * h)
+        guide.getPixels(srcPx, 0, w, 0, 0, w, h)
+        val luma = IntArray(w * h) { i ->
+            val p = srcPx[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            (r * 54 + g * 183 + b * 19) shr 8
+        }
+        val out = maskPixels.copyOf()
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val idx = row + x
+                val m = maskPixels[idx] and 0xFF
+                if (m < 18 || m > 236) continue // Leave solid foreground/background untouched
+                val centerLum = luma[idx]
+                var sum = 0f
+                var wSum = 0f
+                for (dy in -1..1) {
+                    val ny = (y + dy) * w
+                    for (dx in -1..1) {
+                        val nIdx = ny + (x + dx)
+                        val dLum = kotlin.math.abs(luma[nIdx] - centerLum)
+                        val rangeW = 1f / (1f + (dLum * dLum) / 520f)
+                        val spatialW = if (dx == 0 && dy == 0) 2.0f else if (dx == 0 || dy == 0) 1.0f else 0.7f
+                        val weight = spatialW * rangeW
+                        sum += (maskPixels[nIdx] and 0xFF) * weight
+                        wSum += weight
+                    }
+                }
+                val gVal = (sum / wSum.coerceAtLeast(0.001f)).toInt().coerceIn(0, 255)
+                // Gentle smoothstep feathering on soft hair halo
+                val n = gVal / 255f
+                val feathered = (n * n * (3f - 2f * n) * 255f).toInt().coerceIn(0, 255)
+                out[idx] = (0xFF shl 24) or (feathered shl 16) or (feathered shl 8) or feathered
+            }
+        }
         return out
     }
 }

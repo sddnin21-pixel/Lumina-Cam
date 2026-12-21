@@ -9,62 +9,113 @@ import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Memory-safe multi-frame HDR+ / Night pixel averaging processor.
- * Limits working resolution to prevent OOM and recycles intermediate bitmaps immediately.
+ * Memory-safe multi-frame HDR+ / Night / Astro processor with:
+ * - Coarse-to-fine 2D translation alignment (downsampled luma SAD search)
+ * - Per-pixel adaptive ghost rejection vs. the reference frame
+ * - Local shadow lift & soft highlight rolloff
+ * - Optional progress callback for multi-frame Astro stacking
  */
 object MultiFrameProcessor {
 
     private const val MAX_STACK_DIMENSION = 2560
+    private const val ALIGN_GRID_SIZE = 128
+    private const val GHOST_THRESHOLD_DEFAULT = 28 // luma delta (0..255) where weight tapers smoothly
+
+    data class FrameOffset(val dx: Int, val dy: Int, val sad: Long)
 
     suspend fun stackJpegFrames(
         frames: List<ByteArray>,
         shadowLift: Float = 0f,
-        highlightRolloff: Float = 0f
+        highlightRolloff: Float = 0f,
+        ghostThreshold: Int = GHOST_THRESHOLD_DEFAULT,
+        onProgress: ((Float) -> Unit)? = null
     ): Bitmap? = withContext(Dispatchers.Default) {
         if (frames.isEmpty()) return@withContext null
         if (frames.size == 1) {
+            onProgress?.invoke(1f)
             return@withContext decodeOrientedCapped(frames.first())
         }
 
         var targetW = 0
         var targetH = 0
-        var accumR: IntArray? = null
-        var accumG: IntArray? = null
-        var accumB: IntArray? = null
-        var stackedCount = 0
+        var accumR: FloatArray? = null
+        var accumG: FloatArray? = null
+        var accumB: FloatArray? = null
+        var accumW: FloatArray? = null
+        var refLuma: ByteArray? = null
+        var refThumb: IntArray? = null
+        var thumbW = 0
+        var thumbH = 0
         var rowBuf: IntArray? = null
 
         try {
-            for (bytes in frames) {
-                val bmp = decodeOrientedCapped(bytes) ?: continue
+            frames.forEachIndexed { frameIdx, bytes ->
+                val rawBmp = decodeOrientedCapped(bytes) ?: return@forEachIndexed
+                val bmp = if (targetW > 0 && (rawBmp.width != targetW || rawBmp.height != targetH)) {
+                    val scaled = rawBmp.scale(targetW, targetH)
+                    if (scaled !== rawBmp) rawBmp.recycle()
+                    scaled
+                } else rawBmp
+
                 try {
                     if (accumR == null) {
                         targetW = bmp.width
                         targetH = bmp.height
                         val total = targetW * targetH
-                        accumR = IntArray(total)
-                        accumG = IntArray(total)
-                        accumB = IntArray(total)
+                        accumR = FloatArray(total)
+                        accumG = FloatArray(total)
+                        accumB = FloatArray(total)
+                        accumW = FloatArray(total)
+                        refLuma = ByteArray(total)
                         rowBuf = IntArray(targetW)
-                    } else if (bmp.width != targetW || bmp.height != targetH) {
-                        val scaled = bmp.scale(targetW, targetH)
-                        accumulateBitmap(scaled, targetW, targetH, accumR, accumG!!, accumB!!, rowBuf!!)
-                        if (scaled !== bmp) scaled.recycle()
-                        stackedCount++
-                        continue
+
+                        val scaleThumb = max(targetW, targetH).toFloat() / ALIGN_GRID_SIZE
+                        thumbW = (targetW / scaleThumb).roundToInt().coerceIn(24, ALIGN_GRID_SIZE)
+                        thumbH = (targetH / scaleThumb).roundToInt().coerceIn(24, ALIGN_GRID_SIZE)
+                        refThumb = extractLumaThumb(bmp, thumbW, thumbH)
+
+                        accumulateReference(bmp, targetW, targetH, accumR!!, accumG!!, accumB!!, accumW!!, refLuma!!, rowBuf!!)
+                    } else {
+                        val curThumb = extractLumaThumb(bmp, thumbW, thumbH)
+                        val offsetThumb = findBestTranslation(
+                            refLuma = refThumb!!,
+                            curLuma = curThumb,
+                            width = thumbW,
+                            height = thumbH,
+                            maxShift = 10
+                        )
+                        val scaleX = targetW.toFloat() / thumbW
+                        val scaleY = targetH.toFloat() / thumbH
+                        val shiftX = (offsetThumb.dx * scaleX).roundToInt().coerceIn(-36, 36)
+                        val shiftY = (offsetThumb.dy * scaleY).roundToInt().coerceIn(-36, 36)
+
+                        accumulateAlignedWithGhostRejection(
+                            bmp = bmp,
+                            width = targetW,
+                            height = targetH,
+                            shiftX = shiftX,
+                            shiftY = shiftY,
+                            refLuma = refLuma!!,
+                            ghostThreshold = ghostThreshold,
+                            accumR = accumR!!,
+                            accumG = accumG!!,
+                            accumB = accumB!!,
+                            accumW = accumW!!,
+                            rowBuf = rowBuf!!
+                        )
                     }
-                    accumulateBitmap(bmp, targetW, targetH, accumR, accumG!!, accumB!!, rowBuf!!)
-                    stackedCount++
+                    onProgress?.invoke((frameIdx + 1f) / frames.size)
                 } finally {
                     if (!bmp.isRecycled) bmp.recycle()
                 }
             }
 
-            if (stackedCount == 0 || accumR == null || accumG == null || accumB == null) {
+            if (accumR == null || accumG == null || accumB == null || accumW == null) {
                 return@withContext null
             }
 
@@ -77,11 +128,11 @@ object MultiFrameProcessor {
                 val rowStart = y * targetW
                 for (x in 0 until targetW) {
                     val idx = rowStart + x
-                    var r = (accumR[idx] / stackedCount) / 255f
-                    var g = (accumG[idx] / stackedCount) / 255f
-                    var b = (accumB[idx] / stackedCount) / 255f
+                    val wSum = accumW!![idx].coerceAtLeast(1f)
+                    var r = (accumR!![idx] / wSum) / 255f
+                    var g = (accumG!![idx] / wSum) / 255f
+                    var b = (accumB!![idx] / wSum) / 255f
 
-                    // Gentle HDR+ local tone lift for deep shadows and soft rolloff for highlights.
                     if (liftBoost > 0.001f || rolloff > 0.001f) {
                         val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
                         val shadowWeight = (1f - lum).let { it * it }
@@ -107,13 +158,88 @@ object MultiFrameProcessor {
         }
     }
 
-    private fun accumulateBitmap(
+    /**
+     * Pure SAD (Sum of Absolute Differences) translation search usable in unit tests.
+     * Returns `(dx, dy)` such that `curLuma[x - dx, y - dy]` best matches `refLuma[x, y]`.
+     */
+    fun findBestTranslation(
+        refLuma: IntArray,
+        curLuma: IntArray,
+        width: Int,
+        height: Int,
+        maxShift: Int = 8
+    ): FrameOffset {
+        val margin = maxShift.coerceAtLeast(1)
+        if (width <= margin * 2 + 2 || height <= margin * 2 + 2) {
+            return FrameOffset(0, 0, 0L)
+        }
+        var bestDx = 0
+        var bestDy = 0
+        var bestSad = Long.MAX_VALUE
+
+        for (dy in -margin..margin) {
+            for (dx in -margin..margin) {
+                var sad = 0L
+                var y = margin
+                while (y < height - margin) {
+                    val refRow = y * width
+                    val curRow = (y - dy) * width
+                    var x = margin
+                    while (x < width - margin) {
+                        sad += abs(refLuma[refRow + x] - curLuma[curRow + (x - dx)])
+                        x += 2
+                    }
+                    y += 2
+                }
+                if (sad < bestSad) {
+                    bestSad = sad
+                    bestDx = dx
+                    bestDy = dy
+                }
+            }
+        }
+        return FrameOffset(bestDx, bestDy, bestSad)
+    }
+
+    /**
+     * Pure adaptive ghost-rejection weight in `[0f..1f]`.
+     * Small luma differences keep weight = 1.0 (full denoising); large differences
+     * (moving objects / hands) taper smoothly to 0.0 to prevent ghosting artifacts.
+     */
+    fun computeGhostWeight(lumaDiff: Int, threshold: Int = GHOST_THRESHOLD_DEFAULT): Float {
+        val d = abs(lumaDiff)
+        if (d <= threshold / 2) return 1f
+        val fullReject = (threshold * 2).coerceAtLeast(threshold + 8)
+        if (d >= fullReject) return 0f
+        val t = (d - threshold / 2f) / (fullReject - threshold / 2f)
+        return (1f - t * t).coerceIn(0f, 1f)
+    }
+
+    private fun extractLumaThumb(bmp: Bitmap, tw: Int, th: Int): IntArray {
+        val scaled = bmp.scale(tw, th, filter = false)
+        val px = IntArray(tw * th)
+        scaled.getPixels(px, 0, tw, 0, 0, tw, th)
+        if (scaled !== bmp && !scaled.isRecycled) scaled.recycle()
+        val luma = IntArray(tw * th)
+        for (i in px.indices) {
+            val p = px[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            luma[i] = (r * 54 + g * 183 + b * 19) shr 8
+        }
+        return luma
+    }
+
+    private fun accumulateReference(
         bmp: Bitmap,
         width: Int,
         height: Int,
-        accumR: IntArray,
-        accumG: IntArray,
-        accumB: IntArray,
+        accumR: FloatArray,
+        accumG: FloatArray,
+        accumB: FloatArray,
+        accumW: FloatArray,
+        refLuma: ByteArray,
         rowBuf: IntArray
     ) {
         for (y in 0 until height) {
@@ -121,10 +247,55 @@ object MultiFrameProcessor {
             val rowStart = y * width
             for (x in 0 until width) {
                 val p = rowBuf[x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
                 val idx = rowStart + x
-                accumR[idx] += (p shr 16) and 0xFF
-                accumG[idx] += (p shr 8) and 0xFF
-                accumB[idx] += p and 0xFF
+                accumR[idx] = r.toFloat()
+                accumG[idx] = g.toFloat()
+                accumB[idx] = b.toFloat()
+                accumW[idx] = 1f
+                refLuma[idx] = ((r * 54 + g * 183 + b * 19) shr 8).toByte()
+            }
+        }
+    }
+
+    private fun accumulateAlignedWithGhostRejection(
+        bmp: Bitmap,
+        width: Int,
+        height: Int,
+        shiftX: Int,
+        shiftY: Int,
+        refLuma: ByteArray,
+        ghostThreshold: Int,
+        accumR: FloatArray,
+        accumG: FloatArray,
+        accumB: FloatArray,
+        accumW: FloatArray,
+        rowBuf: IntArray
+    ) {
+        for (y in 0 until height) {
+            val srcY = y - shiftY
+            if (srcY !in 0 until height) continue
+            bmp.getPixels(rowBuf, 0, width, 0, srcY, width, 1)
+            val dstRow = y * width
+            for (x in 0 until width) {
+                val srcX = x - shiftX
+                if (srcX !in 0 until width) continue
+                val p = rowBuf[srcX]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val lum = (r * 54 + g * 183 + b * 19) shr 8
+                val idx = dstRow + x
+                val refL = refLuma[idx].toInt() and 0xFF
+                val w = computeGhostWeight(lum - refL, ghostThreshold)
+                if (w > 0.01f) {
+                    accumR[idx] += r * w
+                    accumG[idx] += g * w
+                    accumB[idx] += b * w
+                    accumW[idx] += w
+                }
             }
         }
     }

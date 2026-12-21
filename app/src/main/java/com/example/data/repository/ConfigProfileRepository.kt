@@ -197,6 +197,233 @@ class ConfigProfileRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    // ---- Video Rig Presets (Tier 2 #9) ----
+
+    private val rigPresetsDir: File
+        get() = File(context.filesDir, "video_rig_presets").apply { mkdirs() }
+
+    suspend fun loadCustomRigPresets(): List<com.example.data.model.VideoRigPreset> = withContext(Dispatchers.IO) {
+        rigPresetsDir.listFiles { f -> f.extension.equals("json", ignoreCase = true) }
+            .orEmpty()
+            .sortedByDescending { it.lastModified() }
+            .mapNotNull { file ->
+                runCatching {
+                    com.example.data.model.VideoRigPreset.fromJsonString(file.readText(Charsets.UTF_8)).getOrNull()
+                }.getOrNull()
+            }
+    }
+
+    suspend fun saveCustomRigPreset(preset: com.example.data.model.VideoRigPreset): Result<com.example.data.model.VideoRigPreset> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val safeName = preset.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64)
+                val saved = preset.copy(isCustom = true)
+                File(rigPresetsDir, "$safeName.json").writeText(saved.toJsonString(), Charsets.UTF_8)
+                saved
+            }
+        }
+
+    suspend fun importRigPresetFromUri(uri: Uri): Result<com.example.data.model.VideoRigPreset> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.use {
+                    it.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Không đọc được tệp rig preset JSON")
+                val parsed = com.example.data.model.VideoRigPreset.fromJsonString(raw, isCustom = true).getOrThrow()
+                saveCustomRigPreset(parsed).getOrThrow()
+            }
+        }
+
+    suspend fun exportRigPresetToUri(preset: com.example.data.model.VideoRigPreset, uri: Uri): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(preset.toJsonString().toByteArray(Charsets.UTF_8))
+                } ?: error("Không ghi được tệp rig preset JSON")
+            }
+        }
+
+    // ---- Full Settings Backup & Restore (Tier 4 #16, NEVER includes API keys) ----
+
+    data class BackupBundle(
+        val settings: com.example.data.model.CameraSettings,
+        val customProfilesCount: Int,
+        val customRecipesCount: Int,
+        val customRigsCount: Int
+    )
+
+    suspend fun exportBackupToUri(
+        settings: com.example.data.model.CameraSettings,
+        uri: Uri
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val profilesArr = org.json.JSONArray()
+            loadCustomProfiles().forEach { profilesArr.put(org.json.JSONObject(it.toJsonString())) }
+            val recipesArr = org.json.JSONArray()
+            loadCustomSoocRecipes().forEach { recipesArr.put(org.json.JSONObject(it.toJsonString())) }
+            val rigsArr = org.json.JSONArray()
+            loadCustomRigPresets().forEach { rigsArr.put(org.json.JSONObject(it.toJsonString())) }
+
+            val settingsObj = org.json.JSONObject().apply {
+                put("aspectRatio", settings.aspectRatio.name)
+                put("gridMode", settings.gridMode.name)
+                put("showHorizonLevel", settings.showHorizonLevel)
+                put("enableWatermark", settings.enableWatermark)
+                put("watermarkStyle", settings.watermarkStyle.name)
+                put("watermarkFrameMode", settings.watermarkFrameMode.name)
+                put("customDeviceLabel", settings.customDeviceLabel)
+                put("showHistogram", settings.showHistogram)
+                put("showVuMeter", settings.showVuMeter)
+                put("shutterSound", settings.shutterSound)
+                put("hapticEnabled", settings.hapticEnabled)
+                put("mirrorSelfie", settings.mirrorSelfie)
+                put("videoQuality", settings.videoQuality.name)
+                put("videoFps", settings.videoFps.name)
+                put("videoCodec", settings.videoCodec.name)
+                put("videoDynamicRange", settings.videoDynamicRange.name)
+                put("videoBitrate", settings.videoBitrate.name)
+                put("recordLutToVideo", settings.recordLutToVideo)
+                put("falseColorEnabled", settings.falseColorEnabled)
+                put("waveformEnabled", settings.waveformEnabled)
+                put("shutterAngleDeg", settings.shutterAngleDeg)
+                put("micGainDb", settings.micGainDb.toDouble())
+                put("windReductionEnabled", settings.windReductionEnabled)
+                put("slateNamingTemplate", settings.slateNamingTemplate)
+                put("enableRaw", settings.enableRaw)
+                put("enableMirrorless", settings.enableMirrorless)
+                put("enableHiRes", settings.enableHiRes)
+                put("hdrMode", settings.hdrMode.name)
+                put("activeProfileId", settings.activeProfileId)
+                put("activeLutId", settings.activeLutId)
+                put("lutIntensity", settings.lutIntensity.toDouble())
+                put("peakingEnabled", settings.peakingEnabled)
+                put("peakingColor", settings.peakingColor.name)
+                put("peakingSensitivity", settings.peakingSensitivity.toDouble())
+                put("zebraEnabled", settings.zebraEnabled)
+                put("zebraThreshold", settings.zebraThreshold.toDouble())
+                put("frameGuide", settings.frameGuide.name)
+                put("frameGuideOpacity", settings.frameGuideOpacity.toDouble())
+                put("anamorphicFactor", settings.anamorphicFactor.name)
+                put("shutterDisplayMode", settings.shutterDisplayMode.name)
+                put("enableLivePhoto", settings.enableLivePhoto)
+                put("enableQrScan", settings.enableQrScan)
+                put("enableQrAutoZoom", settings.enableQrAutoZoom)
+                put("enableAstroMode", settings.enableAstroMode)
+                put("activeSoocId", settings.activeSoocId)
+                put("soocIntensity", settings.soocIntensity.toDouble())
+                put("simulatedAperture", settings.simulatedAperture.toDouble())
+                put("bokehShape", settings.bokehShape.name)
+            }
+
+            val root = org.json.JSONObject().apply {
+                put("app", "LuminaCam")
+                put("backupVersion", 1)
+                put("timestampMs", System.currentTimeMillis())
+                put("settings", settingsObj)
+                put("customProfiles", profilesArr)
+                put("customSoocRecipes", recipesArr)
+                put("customRigPresets", rigsArr)
+            }
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+                stream.write(root.toString(2).toByteArray(Charsets.UTF_8))
+            } ?: error("Không ghi được tệp sao lưu")
+        }
+    }
+
+    suspend fun importBackupFromUri(uri: Uri): Result<BackupBundle> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.use {
+                it.bufferedReader(Charsets.UTF_8).readText()
+            } ?: error("Không đọc được tệp sao lưu")
+            val root = org.json.JSONObject(raw)
+            val s = root.optJSONObject("settings") ?: error("Tệp sao lưu thiếu mục settings")
+
+            val restoredSettings = com.example.data.model.CameraSettings(
+                aspectRatio = enumOrDefault(s.optString("aspectRatio"), com.example.data.model.AspectRatioOption.RATIO_4_3),
+                gridMode = enumOrDefault(s.optString("gridMode"), com.example.data.model.GridMode.THIRDS),
+                showHorizonLevel = s.optBoolean("showHorizonLevel", true),
+                enableWatermark = s.optBoolean("enableWatermark", false),
+                watermarkStyle = enumOrDefault(s.optString("watermarkStyle"), com.example.data.model.WatermarkStyle.WHITE),
+                watermarkFrameMode = enumOrDefault(s.optString("watermarkFrameMode"), com.example.data.model.WatermarkFrameMode.OFF),
+                customDeviceLabel = s.optString("customDeviceLabel", "").take(36),
+                showHistogram = s.optBoolean("showHistogram", true),
+                showVuMeter = s.optBoolean("showVuMeter", true),
+                shutterSound = s.optBoolean("shutterSound", true),
+                hapticEnabled = s.optBoolean("hapticEnabled", true),
+                mirrorSelfie = s.optBoolean("mirrorSelfie", true),
+                videoQuality = enumOrDefault(s.optString("videoQuality"), com.example.data.model.VideoQualityOption.FHD_1080P),
+                videoFps = enumOrDefault(s.optString("videoFps"), com.example.data.model.VideoFpsOption.FPS_30),
+                videoCodec = enumOrDefault(s.optString("videoCodec"), com.example.data.model.VideoCodecOption.H264),
+                videoDynamicRange = enumOrDefault(s.optString("videoDynamicRange"), com.example.data.model.VideoDynamicRangeOption.SDR_8BIT),
+                videoBitrate = enumOrDefault(s.optString("videoBitrate"), com.example.data.model.VideoBitrateOption.AUTO),
+                recordLutToVideo = s.optBoolean("recordLutToVideo", false),
+                falseColorEnabled = s.optBoolean("falseColorEnabled", false),
+                waveformEnabled = s.optBoolean("waveformEnabled", false),
+                shutterAngleDeg = s.optInt("shutterAngleDeg", 180).coerceIn(45, 360),
+                micGainDb = s.optDouble("micGainDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                windReductionEnabled = s.optBoolean("windReductionEnabled", false),
+                slateNamingTemplate = s.optString("slateNamingTemplate", com.example.data.model.SlateMetadata.DEFAULT_TEMPLATE).take(64),
+                enableRaw = s.optBoolean("enableRaw", false),
+                enableMirrorless = s.optBoolean("enableMirrorless", false),
+                enableHiRes = s.optBoolean("enableHiRes", false),
+                hdrMode = enumOrDefault(s.optString("hdrMode"), com.example.data.model.HdrMode.HDR_PLUS),
+                activeProfileId = s.optString("activeProfileId", "leica_vibrant"),
+                activeLutId = s.optString("activeLutId", BuiltInLuts.ID_NONE),
+                lutIntensity = s.optDouble("lutIntensity", 1.0).toFloat().coerceIn(0f, 1f),
+                peakingEnabled = s.optBoolean("peakingEnabled", false),
+                peakingColor = enumOrDefault(s.optString("peakingColor"), com.example.data.model.PeakingColor.GREEN),
+                peakingSensitivity = s.optDouble("peakingSensitivity", 0.55).toFloat().coerceIn(0f, 1f),
+                zebraEnabled = s.optBoolean("zebraEnabled", false),
+                zebraThreshold = s.optDouble("zebraThreshold", 0.90).toFloat().coerceIn(0.70f, 1f),
+                frameGuide = enumOrDefault(s.optString("frameGuide"), com.example.data.model.FrameGuideOption.OFF),
+                frameGuideOpacity = s.optDouble("frameGuideOpacity", 0.55).toFloat().coerceIn(0f, 0.95f),
+                anamorphicFactor = enumOrDefault(s.optString("anamorphicFactor"), com.example.data.model.AnamorphicFactor.X1_0),
+                shutterDisplayMode = enumOrDefault(s.optString("shutterDisplayMode"), com.example.data.model.ShutterDisplayMode.ANGLE),
+                enableLivePhoto = s.optBoolean("enableLivePhoto", false),
+                enableQrScan = s.optBoolean("enableQrScan", true),
+                enableQrAutoZoom = s.optBoolean("enableQrAutoZoom", true),
+                enableAstroMode = s.optBoolean("enableAstroMode", false),
+                activeSoocId = s.optString("activeSoocId", "natural"),
+                soocIntensity = s.optDouble("soocIntensity", 1.0).toFloat().coerceIn(0f, 1f),
+                simulatedAperture = s.optDouble("simulatedAperture", 2.8).toFloat().coerceIn(1.4f, 16f),
+                bokehShape = enumOrDefault(s.optString("bokehShape"), com.example.data.model.BokehShape.CIRCULAR)
+            )
+
+            var pCount = 0
+            root.optJSONArray("customProfiles")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    GCamConfigProfile.fromJsonString(arr.getJSONObject(i).toString(), isCustom = true).getOrNull()?.let {
+                        saveCustomProfile(it)
+                        pCount++
+                    }
+                }
+            }
+            var rCount = 0
+            root.optJSONArray("customSoocRecipes")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    SoocPreset.fromJsonString(arr.getJSONObject(i).toString()).getOrNull()?.let {
+                        saveCustomSoocRecipe(it)
+                        rCount++
+                    }
+                }
+            }
+            var rigCount = 0
+            root.optJSONArray("customRigPresets")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    com.example.data.model.VideoRigPreset.fromJsonString(arr.getJSONObject(i).toString(), isCustom = true).getOrNull()?.let {
+                        saveCustomRigPreset(it)
+                        rigCount++
+                    }
+                }
+            }
+
+            BackupBundle(restoredSettings, pCount, rCount, rigCount)
+        }
+    }
+
+    private inline fun <reified T : Enum<T>> enumOrDefault(raw: String, fallback: T): T =
+        runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
+
     // ---- Cache management ----
 
     suspend fun getCacheSizeBytes(): Long = withContext(Dispatchers.IO) {

@@ -25,6 +25,10 @@ data class LibPatcherParams(
     val vignette: Float = 0f,
     /** 0.0f .. 1.0f */
     val filmGrain: Float = 0f,
+    /** -1.0f .. 1.0f skin tone warmth bias */
+    val skinToneWarmth: Float = 0f,
+    /** 0.0f .. 1.0f protection against oversaturating skin tones */
+    val skinToneProtection: Float = 0.35f,
     /** 1 (ZSL), 3 (HDR+), or 5 (HDR+ Enhanced / Night) */
     val hdrFrameCount: Int = 3
 ) {
@@ -39,6 +43,8 @@ data class LibPatcherParams(
         sharpness = sharpness.coerceIn(0f, 1f),
         vignette = vignette.coerceIn(0f, 1f),
         filmGrain = filmGrain.coerceIn(0f, 1f),
+        skinToneWarmth = skinToneWarmth.coerceIn(-1f, 1f),
+        skinToneProtection = skinToneProtection.coerceIn(0f, 1f),
         hdrFrameCount = when {
             hdrFrameCount <= 1 -> 1
             hdrFrameCount <= 3 -> 3
@@ -57,6 +63,8 @@ data class LibPatcherParams(
         put("tintBias", tintBias.toDouble())
         put("vignette", vignette.toDouble())
         put("grain", filmGrain.toDouble())
+        put("skinToneWarmth", skinToneWarmth.toDouble())
+        put("skinToneProtection", skinToneProtection.toDouble())
         put("hdrFrames", hdrFrameCount)
     }
 
@@ -76,6 +84,8 @@ data class LibPatcherParams(
                 sharpness = obj.optDouble("sharpness", 0.16).toFloat(),
                 vignette = obj.optDouble("vignette", 0.0).toFloat(),
                 filmGrain = grainVal.toFloat(),
+                skinToneWarmth = obj.optDouble("skinToneWarmth", 0.0).toFloat(),
+                skinToneProtection = obj.optDouble("skinToneProtection", 0.35).toFloat(),
                 hdrFrameCount = hdrVal
             ).clamped()
         }
@@ -92,10 +102,12 @@ data class GCamConfigProfile(
     val warmTint: Float = 0f,
     val linkedFilterId: String = "original",
     val linkedSoocId: String = "natural",
+    val linkedLutId: String = BuiltInLuts.ID_NONE,
+    val lutIntensity: Float = 1f,
     val isCustom: Boolean = false
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("schemaVersion", 2)
+        put("schemaVersion", 3)
         put("app", "LuminaCam")
         put("id", id)
         put("name", name)
@@ -104,6 +116,8 @@ data class GCamConfigProfile(
         put("warmTint", warmTint.toDouble())
         put("linkedFilterId", linkedFilterId)
         put("linkedSoocId", linkedSoocId)
+        put("linkedLutId", linkedLutId)
+        put("lutIntensity", lutIntensity.coerceIn(0f, 1f).toDouble())
         put("libPatcher", libPatcher.toJson())
     }.toString(2)
 
@@ -117,6 +131,9 @@ data class GCamConfigProfile(
             val warmTint = obj.optDouble("warmTint", 0.0).toFloat().coerceIn(-1f, 1f)
             val linkedFilterId = obj.optString("linkedFilterId", "original")
             val linkedSoocId = obj.optString("linkedSoocId", "natural")
+            val linkedLutId = obj.optString("linkedLutId", BuiltInLuts.ID_NONE)
+                .ifBlank { BuiltInLuts.ID_NONE }
+            val lutIntensity = obj.optDouble("lutIntensity", 1.0).toFloat().coerceIn(0f, 1f)
             val accentHex = obj.optString("accentHex").trim()
             val accent = runCatching {
                 if (accentHex.startsWith("#")) Color(accentHex.toColorInt()) else Color(0xFFFF9F0A)
@@ -132,6 +149,8 @@ data class GCamConfigProfile(
                 warmTint = warmTint,
                 linkedFilterId = linkedFilterId,
                 linkedSoocId = linkedSoocId,
+                linkedLutId = linkedLutId,
+                lutIntensity = lutIntensity,
                 isCustom = isCustom
             )
         }
@@ -149,7 +168,7 @@ object GCamPresets {
             warmTint = 0.06f,
             linkedFilterId = "vivid_pop",
             linkedSoocId = "vivid",
-            libPatcher = LibPatcherParams(0.22f, 0.08f, 0.28f, 0.20f, 0.18f, 0.06f, 0f, 0.28f, 0.14f, 0.04f, 3)
+            libPatcher = LibPatcherParams(0.22f, 0.08f, 0.28f, 0.20f, 0.18f, 0.06f, 0f, 0.28f, 0.14f, 0.04f, skinToneWarmth = 0.05f, skinToneProtection = 0.45f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "leica_authentic",
@@ -160,7 +179,9 @@ object GCamPresets {
             warmTint = 0.04f,
             linkedFilterId = "classic_chrome",
             linkedSoocId = "muted",
-            libPatcher = LibPatcherParams(0.30f, 0.03f, 0.40f, -0.10f, 0.04f, 0.04f, 0f, 0.20f, 0.36f, 0.10f, 3)
+            linkedLutId = "cinema_teal_orange",
+            lutIntensity = 0.35f,
+            libPatcher = LibPatcherParams(0.30f, 0.03f, 0.40f, -0.10f, 0.04f, 0.04f, 0f, 0.20f, 0.36f, 0.10f, skinToneWarmth = 0.02f, skinToneProtection = 0.4f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "ricoh_gr_positive",
@@ -171,7 +192,9 @@ object GCamPresets {
             warmTint = 0.10f,
             linkedFilterId = "warm_film",
             linkedSoocId = "slide",
-            libPatcher = LibPatcherParams(0.26f, 0.10f, 0.32f, 0.08f, 0.12f, 0.10f, -0.02f, 0.32f, 0.22f, 0.18f, 3)
+            linkedLutId = "film_2383",
+            lutIntensity = 0.45f,
+            libPatcher = LibPatcherParams(0.26f, 0.10f, 0.32f, 0.08f, 0.12f, 0.10f, -0.02f, 0.32f, 0.22f, 0.18f, skinToneWarmth = 0.04f, skinToneProtection = 0.35f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "hasselblad_natural",
@@ -182,7 +205,7 @@ object GCamPresets {
             warmTint = 0.0f,
             linkedFilterId = "original",
             linkedSoocId = "natural",
-            libPatcher = LibPatcherParams(0.06f, 0.16f, 0.44f, -0.02f, 0.06f, 0f, 0f, 0.16f, 0.06f, 0f, 3)
+            libPatcher = LibPatcherParams(0.06f, 0.16f, 0.44f, -0.02f, 0.06f, 0f, 0f, 0.16f, 0.06f, 0f, skinToneWarmth = 0.0f, skinToneProtection = 0.6f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "fuji_classic_chrome",
@@ -193,7 +216,7 @@ object GCamPresets {
             warmTint = -0.02f,
             linkedFilterId = "classic_chrome",
             linkedSoocId = "cool_muted",
-            libPatcher = LibPatcherParams(0.18f, 0.12f, 0.38f, -0.14f, 0.08f, -0.02f, -0.04f, 0.22f, 0.16f, 0.14f, 3)
+            libPatcher = LibPatcherParams(0.18f, 0.12f, 0.38f, -0.14f, 0.08f, -0.02f, -0.04f, 0.22f, 0.16f, 0.14f, skinToneWarmth = 0.0f, skinToneProtection = 0.45f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "fuji_classic_neg",
@@ -204,7 +227,9 @@ object GCamPresets {
             warmTint = 0.05f,
             linkedFilterId = "warm_film",
             linkedSoocId = "neg_dense",
-            libPatcher = LibPatcherParams(0.24f, 0.14f, 0.42f, -0.06f, 0.14f, 0.05f, 0.03f, 0.20f, 0.20f, 0.22f, 3)
+            linkedLutId = "film_2383",
+            lutIntensity = 0.55f,
+            libPatcher = LibPatcherParams(0.24f, 0.14f, 0.42f, -0.06f, 0.14f, 0.05f, 0.03f, 0.20f, 0.20f, 0.22f, skinToneWarmth = 0.05f, skinToneProtection = 0.4f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "vivo_zeiss_crisp",
@@ -215,7 +240,7 @@ object GCamPresets {
             warmTint = -0.04f,
             linkedFilterId = "classic_chrome",
             linkedSoocId = "hdr_scape",
-            libPatcher = LibPatcherParams(0.16f, 0.10f, 0.34f, 0.08f, 0.16f, -0.04f, 0f, 0.42f, 0.08f, 0f, 3)
+            libPatcher = LibPatcherParams(0.16f, 0.10f, 0.34f, 0.08f, 0.16f, -0.04f, 0f, 0.42f, 0.08f, 0f, skinToneWarmth = 0.0f, skinToneProtection = 0.45f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "kodak_portra_400",
@@ -226,7 +251,9 @@ object GCamPresets {
             warmTint = 0.09f,
             linkedFilterId = "warm_film",
             linkedSoocId = "portrait",
-            libPatcher = LibPatcherParams(-0.04f, 0.22f, 0.50f, -0.04f, 0.10f, 0.09f, 0.02f, 0.14f, 0.08f, 0.12f, 3)
+            linkedLutId = "warm_vintage",
+            lutIntensity = 0.40f,
+            libPatcher = LibPatcherParams(-0.04f, 0.22f, 0.50f, -0.04f, 0.10f, 0.09f, 0.02f, 0.14f, 0.08f, 0.12f, skinToneWarmth = 0.16f, skinToneProtection = 0.72f, hdrFrameCount = 3)
         ),
         GCamConfigProfile(
             id = "night_sight_clean",
@@ -237,7 +264,7 @@ object GCamPresets {
             warmTint = -0.04f,
             linkedFilterId = "original",
             linkedSoocId = "natural",
-            libPatcher = LibPatcherParams(0.10f, 0.34f, 0.56f, 0.06f, 0.10f, -0.04f, 0f, 0.22f, 0.05f, 0.06f, 5)
+            libPatcher = LibPatcherParams(0.10f, 0.34f, 0.56f, 0.06f, 0.10f, -0.04f, 0f, 0.22f, 0.05f, 0.06f, skinToneWarmth = 0.0f, skinToneProtection = 0.5f, hdrFrameCount = 5)
         ),
         GCamConfigProfile(
             id = "leica_monochrom",
@@ -248,7 +275,7 @@ object GCamPresets {
             warmTint = 0.02f,
             linkedFilterId = "noir",
             linkedSoocId = "neg_dense",
-            libPatcher = LibPatcherParams(0.34f, 0.08f, 0.38f, -1.0f, 0f, 0f, 0f, 0.26f, 0.28f, 0.24f, 3)
+            libPatcher = LibPatcherParams(0.34f, 0.08f, 0.38f, -1.0f, 0f, 0f, 0f, 0.26f, 0.28f, 0.24f, skinToneWarmth = 0.0f, skinToneProtection = 0.0f, hdrFrameCount = 3)
         )
     )
 

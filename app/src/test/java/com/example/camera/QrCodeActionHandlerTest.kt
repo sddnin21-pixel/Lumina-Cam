@@ -82,4 +82,52 @@ class QrCodeActionHandlerTest {
         assertEquals(0.875f, nx, 0.02f)
         assertEquals(0.875f, ny, 0.02f)
     }
+
+    @Test
+    fun mapSensorRectToViewfinder_returnsNormalizedBoundsAndWidth() {
+        val rect = QrCodeActionHandler.mapSensorRectToViewfinder(
+            box = Rect(160, 120, 480, 360),
+            imageWidth = 640,
+            imageHeight = 480,
+            rotationDegrees = 90,
+            isFrontCamera = false,
+            aspectRatio = AspectRatioOption.RATIO_4_3,
+            anamorphicFactor = AnamorphicFactor.X1_0
+        )
+        assertNotNull(rect)
+        assertEquals(0.5f, rect!!.centerX, 0.02f)
+        assertEquals(0.5f, rect.centerY, 0.02f)
+        assertEquals(0.5f, rect.widthFraction, 0.02f)
+    }
+
+    @Test
+    fun computeQrAutoZoomTarget_zoomsOnlyWhenSmallAndWithinBounds() {
+        // Already large enough -> null
+        assertNull(
+            QrCodeActionHandler.computeQrAutoZoomTarget(
+                boxWidthFraction = 0.35f,
+                currentZoom = 1f,
+                minZoom = 1f,
+                maxZoom = 8f
+            )
+        )
+        // Small QR -> gently zoom in, clamped to maxAutoZoom (3.2x)
+        val zoomed = QrCodeActionHandler.computeQrAutoZoomTarget(
+            boxWidthFraction = 0.14f,
+            currentZoom = 1f,
+            minZoom = 0.6f,
+            maxZoom = 10f
+        )
+        assertNotNull(zoomed)
+        assertEquals(2.43f, zoomed!!, 0.15f)
+        // Already at cap -> null
+        assertNull(
+            QrCodeActionHandler.computeQrAutoZoomTarget(
+                boxWidthFraction = 0.10f,
+                currentZoom = 3.2f,
+                minZoom = 1f,
+                maxZoom = 10f
+            )
+        )
+    }
 }

@@ -66,12 +66,16 @@ import com.example.camera.CameraManager
 import com.example.camera.OrientationAndLevelMonitor
 import com.example.camera.QrCodeActionHandler
 import com.example.camera.RackFocusController
+import com.example.camera.ThermalBatteryMonitor
 import com.example.data.model.AiFramingStage
 import com.example.data.model.CameraMode
 import com.example.data.model.GCamPresets
 import com.example.data.model.MainTab
+import com.example.data.model.VideoFpsOption
+import com.example.data.model.VideoQualityOption
 import com.example.gl.CameraGLSurfaceView
 import com.example.gl.GlRenderParams
+import com.example.gl.VideoGradeParams
 import com.example.ui.camera.components.AiCompositionOverlay
 import com.example.ui.camera.components.AudioVuMeter
 import com.example.ui.camera.components.BottomControlDeck
@@ -90,12 +94,14 @@ import com.example.ui.camera.components.QuickSettingsSheet
 import com.example.ui.camera.components.SlateEditorDialog
 import com.example.ui.camera.components.SoocEditorSheet
 import com.example.ui.camera.components.TopControlBar
+import com.example.ui.camera.components.WaveformOverlay
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureBlack
+import com.example.ui.theme.RecCrimson
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
@@ -172,6 +178,18 @@ fun CameraScreen(
         }
     }
 
+    val importRigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importVideoRigPreset) }
+
+    val exportRigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportCurrentVideoRigPreset) }
+
+    LaunchedEffect(state.showCinemaAssistSheet) {
+        if (state.showCinemaAssistSheet) viewModel.refreshAudioDevices()
+    }
+
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -215,6 +233,9 @@ fun CameraScreen(
                 viewModel.updateHorizonLevel(rollDeg, pitchDeg, aligned)
             }
         )
+        val thermalMonitor = ThermalBatteryMonitor(context) { warning ->
+            viewModel.updateThermalWarning(warning)
+        }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> glSurfaceView.onResume()
@@ -223,12 +244,14 @@ fun CameraScreen(
             }
         }
         monitor.start()
+        thermalMonitor.start()
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         glSurfaceView.onResume()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             rackFocusController.cancel()
             monitor.stop()
+            thermalMonitor.stop()
             audioMonitor.stop()
             glSurfaceView.onPause()
             glSurfaceView.releaseResources()
@@ -243,6 +266,14 @@ fun CameraScreen(
         state.isFrontCamera,
         state.settings.aspectRatio,
         state.settings.videoQuality,
+        state.settings.videoFps,
+        state.settings.videoCodec,
+        state.settings.videoDynamicRange,
+        state.settings.videoBitrate,
+        state.settings.recordLutToVideo,
+        state.settings.waveformEnabled,
+        state.settings.selectedPhysicalLensId,
+        state.settings.enableAstroMode,
         state.settings.showHistogram,
         state.settings.enableLivePhoto,
         state.settings.enableMirrorless,
@@ -275,8 +306,11 @@ fun CameraScreen(
                     s.activeTab != MainTab.CAMERA
             },
             isAiActive = latestState.aiFraming.stage != AiFramingStage.OFF,
-            onQrDetected = viewModel::onQrDetected,
-            onHistogramUpdate = viewModel::updateHistogram
+            onQrDetected = { qr ->
+                viewModel.onQrDetected(qr) { targetZoom -> cameraManager.setZoomRatio(targetZoom) }
+            },
+            onHistogramUpdate = viewModel::updateHistogram,
+            onWaveformUpdate = viewModel::updateWaveform
         )
         viewModel.updateCapabilities(
             capabilities = result.capabilities,
@@ -285,17 +319,19 @@ fun CameraScreen(
         )
     }
 
-    // Push live GLSL parameters incl. SOOC & 8-channel HSL
+    // Push live GLSL parameters incl. SOOC, 8-channel HSL, False Color & Video CameraEffect grade
     LaunchedEffect(
         state.libPatcher,
         state.activeProfileWarmTint,
         state.shadowSliderOffset,
+        state.activeLutData,
         state.settings.lutIntensity,
         state.settings.peakingEnabled,
         state.settings.peakingColor,
         state.settings.peakingSensitivity,
         state.settings.zebraEnabled,
         state.settings.zebraThreshold,
+        state.settings.falseColorEnabled,
         state.settings.anamorphicFactor,
         state.activeSoocParams,
         state.settings.soocIntensity
@@ -311,8 +347,19 @@ fun CameraScreen(
                 peakingColorRgb = state.settings.peakingColor.rgb,
                 zebraEnabled = state.settings.zebraEnabled,
                 zebraThreshold = state.settings.zebraThreshold,
+                falseColorEnabled = state.settings.falseColorEnabled,
                 anamorphicFactor = state.settings.anamorphicFactor.factor,
                 soocEnabled = true,
+                soocParams = state.activeSoocParams,
+                soocIntensity = state.settings.soocIntensity
+            )
+        )
+        cameraManager.updateVideoGradeParams(
+            VideoGradeParams(
+                libPatcher = state.libPatcher,
+                warmTint = state.activeProfileWarmTint,
+                lut = state.activeLutData,
+                lutIntensity = state.settings.lutIntensity,
                 soocParams = state.activeSoocParams,
                 soocIntensity = state.settings.soocIntensity
             )
@@ -564,6 +611,8 @@ fun CameraScreen(
                     QrDetectionOverlay(
                         qr = state.qrDetection,
                         deviceRotationDeg = state.deviceRotationDeg,
+                        autoZoomApplied = state.qrAutoZoomApplied,
+                        showIdleReticle = true,
                         onActionClick = { qr ->
                             val msg = QrCodeActionHandler.performPrimaryAction(context, qr)
                             if (msg.isNotBlank()) viewModel.showBanner(msg)
@@ -571,6 +620,9 @@ fun CameraScreen(
                         onWifiSettingsClick = {
                             val msg = QrCodeActionHandler.openWifiSettings(context)
                             if (msg.isNotBlank()) viewModel.showBanner(msg)
+                        },
+                        onResetAutoZoom = {
+                            viewModel.animateZoomTo(1f, cameraManager::setZoomRatio)
                         },
                         onDismiss = viewModel::dismissQrDetection
                     )
@@ -608,6 +660,41 @@ fun CameraScreen(
                             .align(Alignment.TopStart)
                             .padding(10.dp)
                     )
+                }
+
+                if (state.currentMode == CameraMode.VIDEO && state.settings.waveformEnabled) {
+                    WaveformOverlay(
+                        waveformData = state.waveformData,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                    )
+                }
+
+                val thermalWarn = state.thermalWarning
+                val demandingVideo = state.settings.videoQuality == VideoQualityOption.UHD_4K &&
+                    state.settings.videoFps == VideoFpsOption.FPS_60 ||
+                    state.settings.videoFps == VideoFpsOption.FPS_120
+                if (state.currentMode == CameraMode.VIDEO && thermalWarn != null && (thermalWarn.severity >= 2 || demandingVideo)) {
+                    Surface(
+                        color = GlassSurface.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(99.dp),
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (thermalWarn.severity >= 2) RecCrimson else CinemaAmber
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
+                    ) {
+                        Text(
+                            text = thermalWarn.message,
+                            color = if (thermalWarn.severity >= 2) RecCrimson else CinemaAmber,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
                 if (state.currentMode == CameraMode.PRO && state.settings.showHistogram) {
@@ -697,8 +784,7 @@ fun CameraScreen(
                 viewModel.persistFilterIntensity()
             },
             onSelectZoomPreset = { preset ->
-                viewModel.setZoomRatio(preset)
-                cameraManager.setZoomRatio(preset)
+                viewModel.animateZoomTo(preset, cameraManager::setZoomRatio)
             },
             onToggleZoomDial = viewModel::toggleZoomDial,
             onZoomChange = { ratio ->
@@ -711,6 +797,10 @@ fun CameraScreen(
             onShutterChange = viewModel::updateShutter,
             onFocusChange = viewModel::updateFocusDistance,
             onWbChange = viewModel::updateWhiteBalance,
+            onWbKelvinChange = viewModel::updateWbKelvin,
+            onWbTintChange = viewModel::updateWbTint,
+            onToggleAeLock = viewModel::toggleAeLock,
+            onToggleWbLock = viewModel::toggleWbLock,
             onToggleRaw = viewModel::toggleRaw,
             onResetAuto = {
                 viewModel.resetProToAuto()
@@ -767,7 +857,10 @@ fun CameraScreen(
             onVideoFpsChange = viewModel::setVideoFps,
             onRawToggle = viewModel::setRawEnabled,
             onLivePhotoToggle = viewModel::setLivePhotoEnabled,
-            onQrScanToggle = viewModel::setQrScanEnabled
+            onQrScanToggle = viewModel::setQrScanEnabled,
+            onQrAutoZoomToggle = viewModel::setQrAutoZoomEnabled,
+            onAstroModeToggle = viewModel::setAstroModeEnabled,
+            onPhysicalLensSelect = viewModel::setSelectedPhysicalLensId
         )
     }
 
@@ -828,11 +921,29 @@ fun CameraScreen(
     if (state.showCinemaAssistSheet) {
         CinemaAssistSheet(
             settings = state.settings,
+            capabilities = state.capabilities,
+            audioInputDevices = state.audioInputDevices,
+            videoRigPresets = state.videoRigPresets,
             onPeakingToggle = viewModel::setPeakingEnabled,
             onPeakingColorChange = viewModel::setPeakingColor,
             onPeakingSensitivityChange = viewModel::setPeakingSensitivity,
             onZebraToggle = viewModel::setZebraEnabled,
             onZebraThresholdChange = viewModel::setZebraThreshold,
+            onFalseColorToggle = viewModel::setFalseColorEnabled,
+            onWaveformToggle = viewModel::setWaveformEnabled,
+            onRecordLutToVideoToggle = viewModel::setRecordLutToVideo,
+            onDynamicRangeChange = viewModel::setVideoDynamicRange,
+            onCodecChange = viewModel::setVideoCodec,
+            onBitrateChange = viewModel::setVideoBitrate,
+            onFpsChange = viewModel::setVideoFps,
+            onShutterAngleChange = viewModel::setShutterAngleDeg,
+            onWindReductionToggle = viewModel::setWindReductionEnabled,
+            onMicGainChange = viewModel::setMicGainDb,
+            onAudioDeviceChange = viewModel::setPreferredAudioDeviceId,
+            onApplyRigPreset = viewModel::applyVideoRigPreset,
+            onSaveRigPreset = viewModel::saveCurrentVideoRigPreset,
+            onImportRigPreset = { importRigLauncher.launch(arrayOf("application/json", "text/plain")) },
+            onExportRigPreset = { exportRigLauncher.launch("lumina_rig_${state.settings.videoFps.fps}fps.json") },
             onFrameGuideChange = viewModel::setFrameGuide,
             onFrameOpacityChange = viewModel::setFrameGuideOpacity,
             onAnamorphicChange = viewModel::setAnamorphicFactor,
@@ -843,7 +954,11 @@ fun CameraScreen(
     if (state.showSlateDialog) {
         SlateEditorDialog(
             current = state.slate,
-            onSave = viewModel::updateSlate,
+            namingTemplate = state.settings.slateNamingTemplate,
+            onSave = { slate, tmpl ->
+                viewModel.updateSlate(slate)
+                viewModel.setSlateNamingTemplate(tmpl)
+            },
             onDismiss = { viewModel.toggleSlateDialog(false) }
         )
     }
@@ -887,8 +1002,12 @@ private fun startVideoRecordingInternal(
     viewModel: CameraViewModel,
     withAudio: Boolean
 ) {
-    val slate = viewModel.uiState.value.slate
-    val started = cameraManager.startRecording(withAudio = withAudio, slate = slate) { event ->
+    val s = viewModel.uiState.value
+    val started = cameraManager.startRecording(
+        withAudio = withAudio,
+        slate = s.slate,
+        namingTemplate = s.settings.slateNamingTemplate
+    ) { event ->
         when (event) {
             is VideoRecordEvent.Start -> viewModel.setRecordingStarted()
             is VideoRecordEvent.Pause -> viewModel.setRecordingPaused(true)

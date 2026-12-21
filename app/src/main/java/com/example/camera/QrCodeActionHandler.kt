@@ -142,10 +142,45 @@ object QrCodeActionHandler {
         }
     }
 
+    data class MappedQrRect(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float
+    ) {
+        val centerX: Float get() = (left + right) / 2f
+        val centerY: Float get() = (top + bottom) / 2f
+        val widthFraction: Float get() = (right - left).coerceAtLeast(0f)
+    }
+
+    /**
+     * Maps a QR boundingBox from sensor ImageProxy coordinates into normalized viewfinder
+     * coordinates `[0f..1f]`, accounting for rotationDegrees, aspect ratio crop, front-camera
+     * mirroring, and Anamorphic de-squeeze. Returns null if dimensions are invalid.
+     */
+    fun mapSensorRectToViewfinder(
+        box: Rect?,
+        imageWidth: Int,
+        imageHeight: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+        aspectRatio: AspectRatioOption,
+        anamorphicFactor: AnamorphicFactor
+    ): MappedQrRect? {
+        if (box == null || imageWidth <= 0 || imageHeight <= 0) return null
+        val p1 = mapSinglePoint(box.left.toFloat(), box.top.toFloat(), imageWidth, imageHeight, rotationDegrees, isFrontCamera, aspectRatio, anamorphicFactor)
+        val p2 = mapSinglePoint(box.right.toFloat(), box.bottom.toFloat(), imageWidth, imageHeight, rotationDegrees, isFrontCamera, aspectRatio, anamorphicFactor)
+        if (p1 == null || p2 == null) return null
+        val left = minOf(p1.first, p2.first).coerceIn(0.02f, 0.96f)
+        val right = maxOf(p1.first, p2.first).coerceIn(left + 0.02f, 0.98f)
+        val top = minOf(p1.second, p2.second).coerceIn(0.02f, 0.96f)
+        val bottom = maxOf(p1.second, p2.second).coerceIn(top + 0.02f, 0.98f)
+        return MappedQrRect(left, top, right, bottom)
+    }
+
     /**
      * Maps a QR boundingBox center from sensor ImageProxy coordinates into normalized
-     * viewfinder coordinates `[0f..1f]`, accounting for rotationDegrees, aspect ratio crop,
-     * front-camera mirroring, and Anamorphic de-squeeze. Returns null if dimensions are invalid.
+     * viewfinder coordinates `[0f..1f]`.
      */
     fun mapSensorCenterToViewfinder(
         box: Rect?,
@@ -157,26 +192,69 @@ object QrCodeActionHandler {
         anamorphicFactor: AnamorphicFactor
     ): Pair<Float, Float>? {
         if (box == null || imageWidth <= 0 || imageHeight <= 0) return null
+        val pt = mapSinglePoint(
+            box.exactCenterX(),
+            box.exactCenterY(),
+            imageWidth,
+            imageHeight,
+            rotationDegrees,
+            isFrontCamera,
+            aspectRatio,
+            anamorphicFactor
+        ) ?: return null
+        return pt.first.coerceIn(0.08f, 0.92f) to pt.second.coerceIn(0.12f, 0.88f)
+    }
+
+    /**
+     * Computes a gentle auto-zoom target when a QR code appears too small in the viewfinder.
+     * Returns null when the QR code is already large enough or zoom headroom is exhausted.
+     */
+    fun computeQrAutoZoomTarget(
+        boxWidthFraction: Float,
+        currentZoom: Float,
+        minZoom: Float,
+        maxZoom: Float,
+        targetWidthFraction: Float = 0.34f,
+        triggerThreshold: Float = 0.24f,
+        maxAutoZoom: Float = 3.2f
+    ): Float? {
+        if (boxWidthFraction <= 0.01f || boxWidthFraction >= triggerThreshold) return null
+        val safeMax = minOf(maxZoom, maxAutoZoom).coerceAtLeast(minZoom)
+        if (currentZoom >= safeMax - 0.15f) return null
+        val desired = currentZoom * (targetWidthFraction / boxWidthFraction).coerceIn(1.2f, 2.6f)
+        val clamped = desired.coerceIn(minZoom, safeMax)
+        return if (clamped - currentZoom >= 0.2f) clamped else null
+    }
+
+    private fun mapSinglePoint(
+        rawX: Float,
+        rawY: Float,
+        imageWidth: Int,
+        imageHeight: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+        aspectRatio: AspectRatioOption,
+        anamorphicFactor: AnamorphicFactor
+    ): Pair<Float, Float>? {
         val isRotated = rotationDegrees == 90 || rotationDegrees == 270
         val rotW = if (isRotated) imageHeight.toFloat() else imageWidth.toFloat()
         val rotH = if (isRotated) imageWidth.toFloat() else imageHeight.toFloat()
         if (rotW <= 0f || rotH <= 0f) return null
 
-        val rawCx = box.exactCenterX().coerceIn(0f, imageWidth.toFloat()) / imageWidth.toFloat()
-        val rawCy = box.exactCenterY().coerceIn(0f, imageHeight.toFloat()) / imageHeight.toFloat()
+        val rx = rawX.coerceIn(0f, imageWidth.toFloat()) / imageWidth.toFloat()
+        val ry = rawY.coerceIn(0f, imageHeight.toFloat()) / imageHeight.toFloat()
 
         var (nx, ny) = when (rotationDegrees) {
-            90 -> (1f - rawCy) to rawCx
-            180 -> (1f - rawCx) to (1f - rawCy)
-            270 -> rawCy to (1f - rawCx)
-            else -> rawCx to rawCy
+            90 -> (1f - ry) to rx
+            180 -> (1f - rx) to (1f - ry)
+            270 -> ry to (1f - rx)
+            else -> rx to ry
         }
 
         if (isFrontCamera) {
             nx = 1f - nx
         }
 
-        // Adjust for center-crop aspect ratio inside the viewfinder
         val viewRatio = aspectRatio.ratioValue
         if (viewRatio != null && viewRatio > 0f) {
             val imgRatio = rotW / rotH
@@ -191,14 +269,13 @@ object QrCodeActionHandler {
             }
         }
 
-        // Adjust vertical scale for Anamorphic de-squeeze preview
         val anamorphic = anamorphicFactor.factor
         if (anamorphic > 1.01f) {
             ny = 0.5f + (ny - 0.5f) / anamorphic
         }
 
-        if (nx !in -0.1f..1.1f || ny !in -0.1f..1.1f) return null
-        return nx.coerceIn(0.08f, 0.92f) to ny.coerceIn(0.12f, 0.88f)
+        if (nx !in -0.15f..1.15f || ny !in -0.15f..1.15f) return null
+        return nx to ny
     }
 
     /**

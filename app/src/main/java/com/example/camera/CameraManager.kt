@@ -78,12 +78,17 @@ class CameraManager(private val context: Context) {
     private var qrAnalysis: ImageAnalysis? = null
     private var qrAnalyzer: QrAndFrameAnalyzer? = null
     private var videoCapture: VideoCapture<Recorder>? = null
+    private var videoLutProcessor: com.example.gl.VideoLutEffectProcessor? = null
     private var activeRecording: Recording? = null
     private var activeLivePhotoRecording: Recording? = null
     private var previewSurface: Surface? = null
     private var lastRawSupport: RawSensorSupport? = null
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    fun updateVideoGradeParams(params: com.example.gl.VideoGradeParams) {
+        videoLutProcessor?.updateGradeParams(params)
+    }
 
     var currentTargetRotation: Int = Surface.ROTATION_0
         set(value) {
@@ -144,7 +149,8 @@ class CameraManager(private val context: Context) {
         isQrPaused: () -> Boolean = { false },
         isAiActive: Boolean = false,
         onQrDetected: (QrDetectionState?) -> Unit = {},
-        onHistogramUpdate: (List<Float>) -> Unit
+        onHistogramUpdate: (List<Float>) -> Unit,
+        onWaveformUpdate: ((List<Float>) -> Unit)? = null
     ): BindResult {
         val provider = cameraProvider ?: return BindResult(CameraCapabilities(), null, "Camera chưa sẵn sàng")
         val baseSelector = if (isFrontCamera) {
@@ -171,32 +177,50 @@ class CameraManager(private val context: Context) {
         var fallbackMsg: String? = null
 
         val targetSelector = when (mode) {
-            CameraMode.PORTRAIT -> if (supportsBokeh && extMgr != null) {
+            CameraMode.PORTRAIT -> if (supportsBokeh) {
                 activeBadge = "BOKEH"
-                extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.BOKEH)
+                extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.BOKEH)
+                    ?: resolvedBaseSelector
             } else {
                 fallbackMsg = "Thiết bị không hỗ trợ Bokeh phần cứng — đang dùng chế độ tối ưu"
                 resolvedBaseSelector
             }
-            CameraMode.NIGHT -> if (supportsNight && extMgr != null) {
+            CameraMode.NIGHT -> if (supportsNight && !settings.enableAstroMode) {
                 activeBadge = "NIGHT"
-                extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.NIGHT)
+                extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.NIGHT)
+                    ?: resolvedBaseSelector
+            } else if (settings.enableAstroMode) {
+                activeBadge = "ASTRO"
+                resolvedBaseSelector
             } else {
                 fallbackMsg = "Thiết bị không hỗ trợ Night Extension — đang dùng gộp khung HDR+E"
                 resolvedBaseSelector
             }
             CameraMode.PHOTO -> if (settings.enableLivePhoto) {
                 activeBadge = "LIVE"
-                // Prefer base camera selector when combining Preview + ImageCapture + VideoCapture
-                // because vendor HDR Extensions commonly reject concurrent VideoCapture streams.
                 resolvedBaseSelector
-            } else if (supportsHdr && extMgr != null) {
+            } else if (supportsHdr) {
                 activeBadge = "HDR"
-                extMgr.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.HDR)
+                extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.HDR)
+                    ?: resolvedBaseSelector
             } else {
                 resolvedBaseSelector
             }
-            CameraMode.PRO, CameraMode.VIDEO -> resolvedBaseSelector
+            CameraMode.PRO, CameraMode.VIDEO -> {
+                val physicalId = settings.selectedPhysicalLensId
+                if (!physicalId.isNullOrBlank() && !isFrontCamera) {
+                    CameraSelector.Builder()
+                        .addCameraFilter { infos ->
+                            val match = infos.filter { info ->
+                                runCatching { Camera2CameraInfo.from(info).cameraId == physicalId }.getOrDefault(false)
+                            }
+                            match.ifEmpty { infos }
+                        }
+                        .build()
+                } else {
+                    resolvedBaseSelector
+                }
+            }
         }
 
         val aspectStrategy = when (settings.aspectRatio) {
@@ -250,6 +274,7 @@ class CameraManager(private val context: Context) {
         val useCaseGroupBuilder = UseCaseGroup.Builder().addUseCase(preview)
         var boundVideo = false
 
+        var boundVideoEffect = false
         if (mode == CameraMode.VIDEO) {
             val preferredQuality = if (settings.videoQuality == VideoQualityOption.UHD_4K) {
                 Quality.UHD
@@ -260,16 +285,47 @@ class CameraManager(private val context: Context) {
                 listOf(preferredQuality, Quality.FHD, Quality.HD, Quality.SD),
                 FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
             )
-            val recorder = Recorder.Builder()
+            val recorderBuilder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
                 .setAspectRatio(targetAspectInt)
-                .build()
-            val vc = VideoCapture.withOutput(recorder).apply {
-                targetRotation = currentTargetRotation
+            if (settings.videoBitrate.bps > 0) {
+                recorderBuilder.setTargetVideoEncodingBitRate(settings.videoBitrate.bps)
             }
+            val recorder = recorderBuilder.build()
+
+            val vcBuilder = VideoCapture.Builder(recorder)
+                .setTargetRotation(currentTargetRotation)
+                .setTargetFrameRate(Range(settings.videoFps.fps, settings.videoFps.fps))
+
+            if (settings.videoDynamicRange == com.example.data.model.VideoDynamicRangeOption.HLG_10BIT) {
+                val hlgSupported = runCatching {
+                    val info = resolvedBaseSelector.filter(provider.availableCameraInfos).firstOrNull()
+                    info != null && Recorder.getVideoCapabilities(info).supportedDynamicRanges
+                        .contains(androidx.camera.core.DynamicRange.HLG_10_BIT)
+                }.getOrDefault(false)
+                if (hlgSupported) {
+                    vcBuilder.setDynamicRange(androidx.camera.core.DynamicRange.HLG_10_BIT)
+                    activeBadge = "HLG 10-BIT"
+                } else {
+                    fallbackMsg = "Thiết bị không hỗ trợ quay HLG 10-bit — đang dùng SDR 8-bit"
+                }
+            }
+            val vc = vcBuilder.build()
             videoCapture = vc
             useCaseGroupBuilder.addUseCase(vc)
             boundVideo = true
+
+            if (settings.recordLutToVideo) {
+                val proc = videoLutProcessor ?: com.example.gl.VideoLutEffectProcessor().also {
+                    videoLutProcessor = it
+                }
+                useCaseGroupBuilder.addEffect(
+                    proc.createCameraEffect { err ->
+                        AppCrashLogger.logError("VideoLutEffect", "Effect runtime failure", err)
+                    }
+                )
+                boundVideoEffect = true
+            }
         } else if (mode == CameraMode.PHOTO && settings.enableLivePhoto) {
             val liveQualitySelector = QualitySelector.fromOrderedList(
                 listOf(Quality.HD, Quality.FHD, Quality.SD),
@@ -291,7 +347,8 @@ class CameraManager(private val context: Context) {
             useCaseGroupBuilder.addUseCase(capture)
         }
 
-        val wantsHistogram = mode == CameraMode.PRO && settings.showHistogram
+        val wantsHistogram = (mode == CameraMode.PRO && settings.showHistogram) ||
+            (mode == CameraMode.VIDEO && settings.waveformEnabled)
         val wantsQrOrFrameAnalysis = (mode == CameraMode.PHOTO && settings.enableQrScan) ||
             (mode != CameraMode.VIDEO && !wantsHistogram && isAiActive)
         var boundQrAnalysis = false
@@ -309,7 +366,10 @@ class CameraManager(private val context: Context) {
                 .also {
                     it.setAnalyzer(
                         cameraExecutor,
-                        HistogramAnalyzer(onHistogramReady = onHistogramUpdate)
+                        HistogramAnalyzer(
+                            onHistogramReady = onHistogramUpdate,
+                            onWaveformReady = if (mode == CameraMode.VIDEO && settings.waveformEnabled) onWaveformUpdate else null
+                        )
                     )
                 }
             imageAnalysis = analysis
@@ -362,7 +422,7 @@ class CameraManager(private val context: Context) {
         provider.unbindAll()
 
         val boundCamera = try {
-            val groupWithSnapshot = if (boundVideo && mode == CameraMode.VIDEO) {
+            val groupWithSnapshot = if (boundVideo && mode == CameraMode.VIDEO && !boundVideoEffect && !wantsHistogram) {
                 runCatching {
                     provider.bindToLifecycle(
                         lifecycleOwner,
@@ -383,9 +443,11 @@ class CameraManager(private val context: Context) {
                     useCaseGroupBuilder.build()
                 )
             } catch (ex: Exception) {
-                // Vendor HDR Extensions commonly reject an extra ImageAnalysis use case.
-                // Retry immediately without qrAnalysis so photo/video capture stays intact.
-                if (boundQrAnalysis) {
+                // Retry cleanly without optional ImageAnalysis or CameraEffect so capture stays intact.
+                if (boundQrAnalysis || boundVideoEffect) {
+                    if (boundVideoEffect) {
+                        fallbackMsg = "Thiết bị từ chối ghi LUT trực tiếp — đang quay video thường"
+                    }
                     qrAnalysis?.clearAnalyzer()
                     qrAnalysis = null
                     qrAnalyzer?.close()
@@ -479,6 +541,8 @@ class CameraManager(private val context: Context) {
         var shutterRange: Range<Long>? = null
         var minFocusDist = 0f
         var supports60fps = false
+        var supports120fps = false
+        val physicalLenses = mutableListOf<com.example.data.model.PhysicalLensInfo>()
         var rawSupport = RawSensorSupport(
             supportsRaw = false,
             rawBitDepthBadge = "YUV CLEAN",
@@ -495,11 +559,24 @@ class CameraManager(private val context: Context) {
             minFocusDist = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             val fpsRanges = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             supports60fps = fpsRanges?.any { it.upper >= 60 } == true
+            supports120fps = fpsRanges?.any { it.upper >= 120 } == true
 
             val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
             val chars = camMgr?.getCameraCharacteristics(c2Info.cameraId)
             if (chars != null) {
                 rawSupport = RawPipelineHelper.inspect(context, chars)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val pIds = chars.physicalCameraIds
+                    pIds.forEach { pid ->
+                        runCatching {
+                            val pChars = camMgr.getCameraCharacteristics(pid)
+                            val focals = pChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                            val focalMm = focals?.firstOrNull() ?: 0f
+                            val label = if (focalMm > 0f) "ID $pid · ${"%.1f".format(focalMm)}mm" else "Lens $pid"
+                            physicalLenses.add(com.example.data.model.PhysicalLensInfo(pid, label, focalMm))
+                        }
+                    }
+                }
             }
         }
         lastRawSupport = rawSupport
@@ -509,6 +586,9 @@ class CameraManager(private val context: Context) {
             videoCaps?.getSupportedQualities(androidx.camera.core.DynamicRange.SDR).orEmpty()
         }.getOrDefault(emptyList())
         val supports4k = supportedQualities.contains(Quality.UHD)
+        val supportsHlg10Bit = runCatching {
+            videoCaps?.supportedDynamicRanges?.contains(androidx.camera.core.DynamicRange.HLG_10_BIT) == true
+        }.getOrDefault(false)
 
         return CameraCapabilities(
             minZoom = minZoom,
@@ -525,6 +605,9 @@ class CameraManager(private val context: Context) {
             supportsNightExtension = supportsNight,
             supports4k = supports4k,
             supports60fps = supports60fps,
+            supports120fps = supports120fps,
+            supportsHlg10Bit = supportsHlg10Bit,
+            physicalLensIds = physicalLenses,
             isoRange = isoRange,
             exposureTimeRangeNs = shutterRange,
             minFocusDistance = minFocusDist,
@@ -622,9 +705,34 @@ class CameraManager(private val context: Context) {
             }
 
             optionsBuilder.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AWB_MODE,
-                pro.whiteBalance.awbMode
+                CaptureRequest.CONTROL_AE_LOCK,
+                pro.isAeLocked
             )
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AWB_LOCK,
+                pro.isWbLocked
+            )
+
+            if (pro.isManualWb) {
+                val gains = ManualWbHelper.kelvinAndTintToGains(pro.wbKelvin, pro.wbTint)
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AWB_MODE,
+                    CaptureRequest.CONTROL_AWB_MODE_OFF
+                )
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.COLOR_CORRECTION_MODE,
+                    CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX
+                )
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.COLOR_CORRECTION_GAINS,
+                    gains.toRggbVector()
+                )
+            } else {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AWB_MODE,
+                    pro.whiteBalance.awbMode
+                )
+            }
 
             c2Control.setCaptureRequestOptions(optionsBuilder.build())
         }
@@ -805,10 +913,11 @@ class CameraManager(private val context: Context) {
     fun startRecording(
         withAudio: Boolean,
         slate: SlateMetadata,
+        namingTemplate: String = SlateMetadata.DEFAULT_TEMPLATE,
         onEvent: (VideoRecordEvent) -> Unit
     ): Boolean {
         val vc = videoCapture ?: return false
-        val name = slate.buildVideoFileName()
+        val name = slate.buildVideoFileName(template = namingTemplate)
 
         val contentValues = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -892,6 +1001,8 @@ class CameraManager(private val context: Context) {
         qrAnalyzer = null
         runCatching { previewSurface?.release() }
         previewSurface = null
+        runCatching { videoLutProcessor?.release() }
+        videoLutProcessor = null
         runCatching { cameraProvider?.unbindAll() }
         runCatching { cameraExecutor.shutdown() }
     }

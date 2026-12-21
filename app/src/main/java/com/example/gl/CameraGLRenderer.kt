@@ -27,6 +27,7 @@ data class GlRenderParams(
     val peakingColorRgb: Triple<Float, Float, Float> = Triple(0.19f, 0.82f, 0.35f),
     val zebraEnabled: Boolean = false,
     val zebraThreshold: Float = 0.90f,
+    val falseColorEnabled: Boolean = false,
     val anamorphicFactor: Float = 1.0f,
     val soocEnabled: Boolean = true,
     val soocParams: SoocParams = SoocParams(),
@@ -87,6 +88,9 @@ class CameraGLRenderer(
     private var uPeakingColor = 0
     private var uZebraEnabled = 0
     private var uZebraThreshold = 0
+    private var uFalseColorEnabled = -1
+    private var uSkinToneWarmth = -1
+    private var uSkinToneProtection = -1
 
     // SOOC / HSL uniforms
     private var uSoocEnabled = -1
@@ -167,6 +171,9 @@ class CameraGLRenderer(
         uPeakingColor = GLES20.glGetUniformLocation(programId, "uPeakingColor")
         uZebraEnabled = GLES20.glGetUniformLocation(programId, "uZebraEnabled")
         uZebraThreshold = GLES20.glGetUniformLocation(programId, "uZebraThreshold")
+        uFalseColorEnabled = GLES20.glGetUniformLocation(programId, "uFalseColorEnabled")
+        uSkinToneWarmth = GLES20.glGetUniformLocation(programId, "uSkinToneWarmth")
+        uSkinToneProtection = GLES20.glGetUniformLocation(programId, "uSkinToneProtection")
 
         uSoocEnabled = GLES20.glGetUniformLocation(programId, "uSoocEnabled")
         uSoocExposure = GLES20.glGetUniformLocation(programId, "uSoocExposure")
@@ -296,6 +303,9 @@ class CameraGLRenderer(
         )
         GLES20.glUniform1f(uZebraEnabled, if (p.zebraEnabled) 1f else 0f)
         GLES20.glUniform1f(uZebraThreshold, p.zebraThreshold)
+        if (uFalseColorEnabled >= 0) GLES20.glUniform1f(uFalseColorEnabled, if (p.falseColorEnabled) 1f else 0f)
+        if (uSkinToneWarmth >= 0) GLES20.glUniform1f(uSkinToneWarmth, lp.skinToneWarmth)
+        if (uSkinToneProtection >= 0) GLES20.glUniform1f(uSkinToneProtection, lp.skinToneProtection)
 
         GLES20.glEnableVertexAttribArray(aPosition)
         GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 0, quadVertices)

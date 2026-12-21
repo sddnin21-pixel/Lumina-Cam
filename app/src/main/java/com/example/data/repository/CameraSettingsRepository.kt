@@ -19,7 +19,9 @@ import com.example.data.model.GridMode
 import com.example.data.model.HdrMode
 import com.example.data.model.PeakingColor
 import com.example.data.model.ShutterDisplayMode
+import com.example.data.model.VideoBitrateOption
 import com.example.data.model.VideoCodecOption
+import com.example.data.model.VideoDynamicRangeOption
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoQualityOption
 import com.example.data.model.WatermarkFrameMode
@@ -71,6 +73,19 @@ class CameraSettingsRepository(private val context: Context) {
         val SHUTTER_DISPLAY_MODE = stringPreferencesKey("shutter_display_mode")
         val ENABLE_LIVE_PHOTO = booleanPreferencesKey("enable_live_photo")
         val ENABLE_QR_SCAN = booleanPreferencesKey("enable_qr_scan")
+        val ENABLE_QR_AUTO_ZOOM = booleanPreferencesKey("enable_qr_auto_zoom")
+        val RECORD_LUT_TO_VIDEO = booleanPreferencesKey("record_lut_to_video")
+        val VIDEO_DYNAMIC_RANGE = stringPreferencesKey("video_dynamic_range")
+        val VIDEO_BITRATE = stringPreferencesKey("video_bitrate")
+        val FALSE_COLOR_ENABLED = booleanPreferencesKey("false_color_enabled")
+        val WAVEFORM_ENABLED = booleanPreferencesKey("waveform_enabled")
+        val SHUTTER_ANGLE_DEG = stringPreferencesKey("shutter_angle_deg")
+        val MIC_GAIN_DB = floatPreferencesKey("mic_gain_db")
+        val WIND_REDUCTION = booleanPreferencesKey("wind_reduction")
+        val PREFERRED_AUDIO_DEVICE_ID = stringPreferencesKey("preferred_audio_device_id")
+        val SLATE_NAMING_TEMPLATE = stringPreferencesKey("slate_naming_template")
+        val SELECTED_PHYSICAL_LENS_ID = stringPreferencesKey("selected_physical_lens_id")
+        val ENABLE_ASTRO_MODE = booleanPreferencesKey("enable_astro_mode")
         val ACTIVE_SOOC_ID = stringPreferencesKey("active_sooc_id")
         val SOOC_INTENSITY = floatPreferencesKey("sooc_intensity")
         val SIMULATED_APERTURE = floatPreferencesKey("simulated_aperture")
@@ -142,6 +157,23 @@ class CameraSettingsRepository(private val context: Context) {
                 }.getOrDefault(ShutterDisplayMode.ANGLE),
                 enableLivePhoto = prefs[Keys.ENABLE_LIVE_PHOTO] ?: false,
                 enableQrScan = prefs[Keys.ENABLE_QR_SCAN] ?: true,
+                enableQrAutoZoom = prefs[Keys.ENABLE_QR_AUTO_ZOOM] ?: true,
+                recordLutToVideo = prefs[Keys.RECORD_LUT_TO_VIDEO] ?: false,
+                videoDynamicRange = runCatching {
+                    VideoDynamicRangeOption.valueOf(prefs[Keys.VIDEO_DYNAMIC_RANGE] ?: VideoDynamicRangeOption.SDR_8BIT.name)
+                }.getOrDefault(VideoDynamicRangeOption.SDR_8BIT),
+                videoBitrate = runCatching {
+                    VideoBitrateOption.valueOf(prefs[Keys.VIDEO_BITRATE] ?: VideoBitrateOption.AUTO.name)
+                }.getOrDefault(VideoBitrateOption.AUTO),
+                falseColorEnabled = prefs[Keys.FALSE_COLOR_ENABLED] ?: false,
+                waveformEnabled = prefs[Keys.WAVEFORM_ENABLED] ?: false,
+                shutterAngleDeg = prefs[Keys.SHUTTER_ANGLE_DEG]?.toIntOrNull()?.coerceIn(45, 360) ?: 180,
+                micGainDb = (prefs[Keys.MIC_GAIN_DB] ?: 0f).coerceIn(-12f, 12f),
+                windReductionEnabled = prefs[Keys.WIND_REDUCTION] ?: false,
+                preferredAudioDeviceId = prefs[Keys.PREFERRED_AUDIO_DEVICE_ID]?.toIntOrNull() ?: -1,
+                slateNamingTemplate = prefs[Keys.SLATE_NAMING_TEMPLATE] ?: com.example.data.model.SlateMetadata.DEFAULT_TEMPLATE,
+                selectedPhysicalLensId = prefs[Keys.SELECTED_PHYSICAL_LENS_ID]?.takeIf { it.isNotBlank() },
+                enableAstroMode = prefs[Keys.ENABLE_ASTRO_MODE] ?: false,
                 activeSoocId = prefs[Keys.ACTIVE_SOOC_ID] ?: "natural",
                 soocIntensity = (prefs[Keys.SOOC_INTENSITY] ?: 1f).coerceIn(0f, 1f),
                 simulatedAperture = (prefs[Keys.SIMULATED_APERTURE] ?: 2.8f).coerceIn(1.4f, 16f),
@@ -255,6 +287,45 @@ class CameraSettingsRepository(private val context: Context) {
     suspend fun updateQrScanEnabled(enabled: Boolean) =
         edit { it[Keys.ENABLE_QR_SCAN] = enabled }
 
+    suspend fun updateQrAutoZoomEnabled(enabled: Boolean) =
+        edit { it[Keys.ENABLE_QR_AUTO_ZOOM] = enabled }
+
+    suspend fun updateRecordLutToVideo(enabled: Boolean) =
+        edit { it[Keys.RECORD_LUT_TO_VIDEO] = enabled }
+
+    suspend fun updateVideoDynamicRange(range: VideoDynamicRangeOption) =
+        edit { it[Keys.VIDEO_DYNAMIC_RANGE] = range.name }
+
+    suspend fun updateVideoBitrate(bitrate: VideoBitrateOption) =
+        edit { it[Keys.VIDEO_BITRATE] = bitrate.name }
+
+    suspend fun updateFalseColorEnabled(enabled: Boolean) =
+        edit { it[Keys.FALSE_COLOR_ENABLED] = enabled }
+
+    suspend fun updateWaveformEnabled(enabled: Boolean) =
+        edit { it[Keys.WAVEFORM_ENABLED] = enabled }
+
+    suspend fun updateShutterAngleDeg(angle: Int) =
+        edit { it[Keys.SHUTTER_ANGLE_DEG] = angle.coerceIn(45, 360).toString() }
+
+    suspend fun updateMicGainDb(gainDb: Float) =
+        edit { it[Keys.MIC_GAIN_DB] = gainDb.coerceIn(-12f, 12f) }
+
+    suspend fun updateWindReduction(enabled: Boolean) =
+        edit { it[Keys.WIND_REDUCTION] = enabled }
+
+    suspend fun updatePreferredAudioDeviceId(id: Int) =
+        edit { it[Keys.PREFERRED_AUDIO_DEVICE_ID] = id.toString() }
+
+    suspend fun updateSlateNamingTemplate(template: String) =
+        edit { it[Keys.SLATE_NAMING_TEMPLATE] = template.take(64) }
+
+    suspend fun updateSelectedPhysicalLensId(id: String?) =
+        edit { it[Keys.SELECTED_PHYSICAL_LENS_ID] = id.orEmpty() }
+
+    suspend fun updateAstroMode(enabled: Boolean) =
+        edit { it[Keys.ENABLE_ASTRO_MODE] = enabled }
+
     suspend fun updateActiveSoocId(id: String) =
         edit { it[Keys.ACTIVE_SOOC_ID] = id }
 
@@ -266,6 +337,57 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun updateBokehShape(shape: BokehShape) =
         edit { it[Keys.BOKEH_SHAPE] = shape.name }
+
+    suspend fun restoreFromBackup(s: CameraSettings) = edit { prefs ->
+        prefs[Keys.ASPECT_RATIO] = s.aspectRatio.name
+        prefs[Keys.GRID_MODE] = s.gridMode.name
+        prefs[Keys.HORIZON_LEVEL] = s.showHorizonLevel
+        prefs[Keys.WATERMARK] = s.enableWatermark
+        prefs[Keys.WATERMARK_STYLE] = s.watermarkStyle.name
+        prefs[Keys.WATERMARK_FRAME_MODE] = s.watermarkFrameMode.name
+        prefs[Keys.CUSTOM_DEVICE_LABEL] = s.customDeviceLabel
+        prefs[Keys.HISTOGRAM] = s.showHistogram
+        prefs[Keys.VU_METER] = s.showVuMeter
+        prefs[Keys.SHUTTER_SOUND] = s.shutterSound
+        prefs[Keys.HAPTIC_ENABLED] = s.hapticEnabled
+        prefs[Keys.MIRROR_SELFIE] = s.mirrorSelfie
+        prefs[Keys.VIDEO_QUALITY] = s.videoQuality.name
+        prefs[Keys.VIDEO_FPS] = s.videoFps.name
+        prefs[Keys.VIDEO_CODEC] = s.videoCodec.name
+        prefs[Keys.VIDEO_DYNAMIC_RANGE] = s.videoDynamicRange.name
+        prefs[Keys.VIDEO_BITRATE] = s.videoBitrate.name
+        prefs[Keys.RECORD_LUT_TO_VIDEO] = s.recordLutToVideo
+        prefs[Keys.FALSE_COLOR_ENABLED] = s.falseColorEnabled
+        prefs[Keys.WAVEFORM_ENABLED] = s.waveformEnabled
+        prefs[Keys.SHUTTER_ANGLE_DEG] = s.shutterAngleDeg.toString()
+        prefs[Keys.MIC_GAIN_DB] = s.micGainDb
+        prefs[Keys.WIND_REDUCTION] = s.windReductionEnabled
+        prefs[Keys.SLATE_NAMING_TEMPLATE] = s.slateNamingTemplate
+        prefs[Keys.ENABLE_RAW] = s.enableRaw
+        prefs[Keys.ENABLE_MIRRORLESS] = s.enableMirrorless
+        prefs[Keys.ENABLE_HI_RES] = s.enableHiRes
+        prefs[Keys.HDR_MODE] = s.hdrMode.name
+        prefs[Keys.ACTIVE_PROFILE_ID] = s.activeProfileId
+        prefs[Keys.ACTIVE_LUT_ID] = s.activeLutId
+        prefs[Keys.LUT_INTENSITY] = s.lutIntensity.coerceIn(0f, 1f)
+        prefs[Keys.PEAKING_ENABLED] = s.peakingEnabled
+        prefs[Keys.PEAKING_COLOR] = s.peakingColor.name
+        prefs[Keys.PEAKING_SENSITIVITY] = s.peakingSensitivity
+        prefs[Keys.ZEBRA_ENABLED] = s.zebraEnabled
+        prefs[Keys.ZEBRA_THRESHOLD] = s.zebraThreshold
+        prefs[Keys.FRAME_GUIDE] = s.frameGuide.name
+        prefs[Keys.FRAME_GUIDE_OPACITY] = s.frameGuideOpacity
+        prefs[Keys.ANAMORPHIC_FACTOR] = s.anamorphicFactor.name
+        prefs[Keys.SHUTTER_DISPLAY_MODE] = s.shutterDisplayMode.name
+        prefs[Keys.ENABLE_LIVE_PHOTO] = s.enableLivePhoto
+        prefs[Keys.ENABLE_QR_SCAN] = s.enableQrScan
+        prefs[Keys.ENABLE_QR_AUTO_ZOOM] = s.enableQrAutoZoom
+        prefs[Keys.ENABLE_ASTRO_MODE] = s.enableAstroMode
+        prefs[Keys.ACTIVE_SOOC_ID] = s.activeSoocId
+        prefs[Keys.SOOC_INTENSITY] = s.soocIntensity
+        prefs[Keys.SIMULATED_APERTURE] = s.simulatedAperture
+        prefs[Keys.BOKEH_SHAPE] = s.bokehShape.name
+    }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.luminaSettingsDataStore.edit(block)

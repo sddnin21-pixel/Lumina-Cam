@@ -66,6 +66,45 @@ enum class VideoCodecOption(val label: String) {
     HEVC("HEVC")
 }
 
+enum class VideoDynamicRangeOption(val label: String) {
+    SDR_8BIT("SDR 8-bit"),
+    HLG_10BIT("HLG 10-bit")
+}
+
+enum class VideoBitrateOption(val label: String, val bps: Int) {
+    AUTO("Tự động", 0),
+    HIGH_35M("35 Mbps", 35_000_000),
+    ULTRA_60M("60 Mbps", 60_000_000),
+    PRO_100M("100 Mbps", 100_000_000)
+}
+
+enum class ShutterAngleOption(val degrees: Int, val label: String) {
+    A45(45, "45°"),
+    A90(90, "90°"),
+    A180(180, "180°"),
+    A270(270, "270°"),
+    A360(360, "360°")
+}
+
+data class PhysicalLensInfo(
+    val cameraId: String,
+    val label: String,
+    val focalLengthMm: Float
+)
+
+data class AudioDeviceInfoUi(
+    val id: Int,
+    val label: String,
+    val isExternal: Boolean
+)
+
+data class ThermalWarningState(
+    val severity: Int, // 0=ok, 1=warm, 2=hot/critical
+    val batteryPercent: Int,
+    val batteryTempC: Float,
+    val message: String
+)
+
 enum class PeakingColor(val label: String, val rgb: Triple<Float, Float, Float>) {
     GREEN("Xanh lá", Triple(0.19f, 0.82f, 0.35f)),
     RED("Đỏ", Triple(1.0f, 0.27f, 0.23f)),
@@ -112,8 +151,10 @@ enum class VideoQualityOption(val label: String) {
 
 enum class VideoFpsOption(val fps: Int, val label: String) {
     FPS_24(24, "24fps"),
+    FPS_25(25, "25fps"),
     FPS_30(30, "30fps"),
-    FPS_60(60, "60fps")
+    FPS_60(60, "60fps"),
+    FPS_120(120, "120fps")
 }
 
 enum class ProControlTab {
@@ -141,6 +182,11 @@ data class QrDetectionState(
     val wifiPassword: String? = null,
     val normCenterX: Float? = null,
     val normCenterY: Float? = null,
+    val normLeft: Float? = null,
+    val normTop: Float? = null,
+    val normRight: Float? = null,
+    val normBottom: Float? = null,
+    val boxWidthFraction: Float = 0f,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -191,6 +237,9 @@ data class CameraCapabilities(
     val supportsNightExtension: Boolean = false,
     val supports4k: Boolean = false,
     val supports60fps: Boolean = false,
+    val supports120fps: Boolean = false,
+    val supportsHlg10Bit: Boolean = false,
+    val physicalLensIds: List<PhysicalLensInfo> = emptyList(),
     val isoRange: Range<Int>? = null,
     val exposureTimeRangeNs: Range<Long>? = null,
     val minFocusDistance: Float = 0f,
@@ -207,12 +256,16 @@ data class ProSettings(
     val isManualFocus: Boolean = false,
     val focusDistance: Float = 0f,
     val whiteBalance: WhiteBalancePreset = WhiteBalancePreset.AUTO,
+    val isManualWb: Boolean = false,
     val wbKelvin: Int = 5500,
     val wbTint: Float = 0f,
+    val isAeLocked: Boolean = false,
+    val isWbLocked: Boolean = false,
     val evIndex: Int = 0
 ) {
     val isFullyAuto: Boolean
-        get() = !isManualIso && !isManualShutter && !isManualFocus &&
+        get() = !isManualIso && !isManualShutter && !isManualFocus && !isManualWb &&
+            !isAeLocked && !isWbLocked &&
             whiteBalance == WhiteBalancePreset.AUTO && evIndex == 0 && wbTint == 0f
 }
 
@@ -253,6 +306,22 @@ data class CameraSettings(
     val shutterDisplayMode: ShutterDisplayMode = ShutterDisplayMode.ANGLE,
     val enableLivePhoto: Boolean = false,
     val enableQrScan: Boolean = true,
+    val enableQrAutoZoom: Boolean = true,
+    // Tier 1: Video LUT bake & 10-bit
+    val recordLutToVideo: Boolean = false,
+    val videoDynamicRange: VideoDynamicRangeOption = VideoDynamicRangeOption.SDR_8BIT,
+    val videoBitrate: VideoBitrateOption = VideoBitrateOption.AUTO,
+    // Tier 2: Cinema monitoring, shutter angle, audio & naming template
+    val falseColorEnabled: Boolean = false,
+    val waveformEnabled: Boolean = false,
+    val shutterAngleDeg: Int = 180,
+    val micGainDb: Float = 0f,
+    val windReductionEnabled: Boolean = false,
+    val preferredAudioDeviceId: Int = -1,
+    val slateNamingTemplate: String = "{REEL}_S{SCENE}_T{TAKE}_{DATE}",
+    // Tier 3: Physical lens & Astro
+    val selectedPhysicalLensId: String? = null,
+    val enableAstroMode: Boolean = false,
     // Stage 2: SOOC & DSLR Bokeh
     val activeSoocId: String = "natural",
     val soocIntensity: Float = 1f,
@@ -377,5 +446,12 @@ data class CameraUiState(
     val galleryCritiqueLoading: Boolean = false,
     val galleryCritiqueError: String? = null,
     val cacheSizeBytes: Long = 0L,
-    val qrDetection: QrDetectionState? = null
+    val qrDetection: QrDetectionState? = null,
+    val qrAutoZoomApplied: Boolean = false,
+    // Tier 2/3/4 runtime state
+    val waveformData: List<Float> = emptyList(),
+    val audioInputDevices: List<AudioDeviceInfoUi> = emptyList(),
+    val videoRigPresets: List<VideoRigPreset> = emptyList(),
+    val astroProgress: Float = 0f,
+    val thermalWarning: ThermalWarningState? = null
 )

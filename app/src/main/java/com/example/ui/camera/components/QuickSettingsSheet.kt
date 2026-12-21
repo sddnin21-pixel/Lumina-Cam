@@ -2,6 +2,7 @@ package com.example.ui.camera.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -57,7 +59,10 @@ fun QuickSettingsSheet(
     onVideoFpsChange: (VideoFpsOption) -> Unit,
     onRawToggle: (Boolean) -> Unit,
     onLivePhotoToggle: (Boolean) -> Unit,
-    onQrScanToggle: (Boolean) -> Unit
+    onQrScanToggle: (Boolean) -> Unit,
+    onQrAutoZoomToggle: (Boolean) -> Unit = {},
+    onAstroModeToggle: (Boolean) -> Unit = {},
+    onPhysicalLensSelect: (String?) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -146,22 +151,55 @@ fun QuickSettingsSheet(
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
             ) {
-                ChoiceChipPill(
-                    label = VideoFpsOption.FPS_30.label,
-                    selected = settings.videoFps == VideoFpsOption.FPS_30,
-                    onClick = { onVideoFpsChange(VideoFpsOption.FPS_30) },
-                    modifier = Modifier.weight(1f)
+                VideoFpsOption.entries.forEach { fps ->
+                    val supported = when (fps) {
+                        VideoFpsOption.FPS_60 -> capabilities.supports60fps
+                        VideoFpsOption.FPS_120 -> capabilities.supports120fps
+                        else -> true
+                    }
+                    ChoiceChipPill(
+                        label = if (supported) fps.label else "${fps.fps} (N/A)",
+                        selected = settings.videoFps == fps && supported,
+                        onClick = { onVideoFpsChange(fps) },
+                        enabled = supported,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    )
+                }
+            }
+
+            if (capabilities.physicalLensIds.size > 1) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Ống kính vật lý (Lens ID)",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
-                ChoiceChipPill(
-                    label = if (capabilities.supports60fps) "60fps" else "60 (N/A)",
-                    selected = settings.videoFps == VideoFpsOption.FPS_60 && capabilities.supports60fps,
-                    onClick = { onVideoFpsChange(VideoFpsOption.FPS_60) },
-                    modifier = Modifier.weight(1f),
-                    enabled = capabilities.supports60fps
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    ChoiceChipPill(
+                        label = "Tự động",
+                        selected = settings.selectedPhysicalLensId == null,
+                        onClick = { onPhysicalLensSelect(null) }
+                    )
+                    capabilities.physicalLensIds.forEach { lens ->
+                        ChoiceChipPill(
+                            label = lens.label,
+                            selected = settings.selectedPhysicalLensId == lens.cameraId,
+                            onClick = { onPhysicalLensSelect(lens.cameraId) }
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -206,6 +244,19 @@ fun QuickSettingsSheet(
                 onCheckedChange = onQrScanToggle
             )
             SettingsSwitchRow(
+                title = "Tự động thu phóng mã QR",
+                subtitle = "Nhẹ nhàng zoom lại gần khi phát hiện mã QR nhỏ/ở xa",
+                checked = settings.enableQrAutoZoom,
+                enabled = settings.enableQrScan,
+                onCheckedChange = onQrAutoZoomToggle
+            )
+            SettingsSwitchRow(
+                title = "Chế độ Thiên văn (Astro)",
+                subtitle = "Ưu tiên xếp chồng nhiều khung & căn chỉnh thay vì Extension đêm mặc định",
+                checked = settings.enableAstroMode,
+                onCheckedChange = onAstroModeToggle
+            )
+            SettingsSwitchRow(
                 title = stringResource(R.string.settings_raw),
                 subtitle = if (!capabilities.supportsRaw) stringResource(R.string.settings_raw_unsupported) else null,
                 checked = settings.enableRaw && capabilities.supportsRaw,
@@ -232,13 +283,13 @@ private fun ChoiceChipPill(
             color = if (selected) AmberGold else GlassBorder
         ),
         modifier = modifier
-            .height(40.dp)
+            .height(44.dp)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp)
         ) {
             Text(
                 text = label,

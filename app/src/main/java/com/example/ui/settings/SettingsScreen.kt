@@ -24,28 +24,40 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.camera.AppCrashLogger
 import com.example.data.model.AiConnectionState
 import com.example.data.model.CameraUiState
 import com.example.data.model.MainTab
@@ -80,6 +92,7 @@ fun SettingsScreen(
     onToggleRaw: (Boolean) -> Unit,
     onToggleLivePhoto: (Boolean) -> Unit,
     onToggleQrScan: (Boolean) -> Unit,
+    onToggleQrAutoZoom: (Boolean) -> Unit = {},
     onSelectCodec: (VideoCodecOption) -> Unit,
     onToggleVuMeter: (Boolean) -> Unit,
     onToggleShutterSound: (Boolean) -> Unit,
@@ -89,8 +102,14 @@ fun SettingsScreen(
     onOpenConfigs: () -> Unit,
     onOpenLuts: () -> Unit,
     onOpenSooc: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    var showLogDialog by remember { mutableStateOf(false) }
+    var logContent by remember { mutableStateOf("") }
+    var logSizeBytes by remember { mutableStateOf(AppCrashLogger.getLogSizeBytes(context)) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -255,6 +274,14 @@ fun SettingsScreen(
                     checked = state.settings.enableQrScan,
                     onCheckedChange = onToggleQrScan
                 )
+                DividerLine()
+                SettingsToggleRow(
+                    title = "Tự động thu phóng mã QR",
+                    subtitle = "Zoom nhẹ lại gần khi mã QR quá nhỏ hoặc ở xa",
+                    checked = state.settings.enableQrAutoZoom,
+                    enabled = state.settings.enableQrScan,
+                    onCheckedChange = onToggleQrAutoZoom
+                )
             }
 
             // Group 3: Video & Cinema Rig
@@ -409,6 +436,32 @@ fun SettingsScreen(
                 }
             }
 
+            // Group 6: Sao lưu & Nhật ký lỗi (Tier 4)
+            SettingsGroup(title = "SAO LƯU & CHẨN ĐOÁN", icon = Icons.Outlined.SaveAlt) {
+                SettingsActionRow(
+                    title = "Sao lưu toàn bộ cài đặt (JSON)",
+                    subtitle = "Gồm cấu hình, Profile, SOOC & Rig presets (không xuất API Key AI)",
+                    onClick = onExportBackup
+                )
+                DividerLine()
+                SettingsActionRow(
+                    title = "Khôi phục cài đặt từ file sao lưu",
+                    subtitle = "Ghi đè cài đặt hiện tại và nạp lại preset tùy chỉnh",
+                    onClick = onImportBackup
+                )
+                DividerLine()
+                val logKb = logSizeBytes / 1024.0
+                SettingsActionRow(
+                    title = "Nhật ký lỗi (Crash / Error Log)",
+                    subtitle = String.format(Locale.US, "Đang lưu %.1f KB trên máy — chạm để xem hoặc gửi", logKb),
+                    onClick = {
+                        logContent = AppCrashLogger.readLogs(context)
+                        logSizeBytes = AppCrashLogger.getLogSizeBytes(context)
+                        showLogDialog = true
+                    }
+                )
+            }
+
             Spacer(Modifier.height(10.dp))
         }
 
@@ -419,6 +472,71 @@ fun SettingsScreen(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(vertical = 12.dp)
+        )
+    }
+
+    if (showLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogDialog = false },
+            containerColor = CarbonMatte,
+            titleContentColor = InkPrimary,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.BugReport, contentDescription = null, tint = CinemaAmber)
+                    Text("Nhật ký lỗi Lumina Cam", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PureBlack)
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = logContent,
+                        color = InkSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 14.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        runCatching {
+                            val share = android.content.Intent.createChooser(
+                                AppCrashLogger.buildShareIntent(context),
+                                "Gửi nhật ký lỗi Lumina Cam"
+                            )
+                            context.startActivity(share)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = PureBlack)
+                ) {
+                    Text("Gửi log")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            AppCrashLogger.clearLogs(context)
+                            logContent = AppCrashLogger.readLogs(context)
+                            logSizeBytes = AppCrashLogger.getLogSizeBytes(context)
+                        }
+                    ) {
+                        Text("Xóa", color = RecCrimson)
+                    }
+                    TextButton(onClick = { showLogDialog = false }) {
+                        Text("Đóng", color = InkSecondary)
+                    }
+                }
+            }
         )
     }
 }

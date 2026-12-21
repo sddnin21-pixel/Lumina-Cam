@@ -132,6 +132,12 @@ fun LibPatcherSheet(
             PatcherSlider("Film Grain", params.filmGrain, 0f..1f) {
                 onParamsChange(params.copy(filmGrain = it))
             }
+            PatcherSlider("Ấm màu da (Skin Warmth)", params.skinToneWarmth, -1f..1f, signed = true) {
+                onParamsChange(params.copy(skinToneWarmth = it))
+            }
+            PatcherSlider("Bảo vệ màu da (Skin Protection)", params.skinToneProtection, 0f..1f) {
+                onParamsChange(params.copy(skinToneProtection = it))
+            }
         }
     }
 }

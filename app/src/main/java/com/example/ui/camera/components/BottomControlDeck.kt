@@ -111,6 +111,10 @@ fun BottomControlDeck(
     onShutterChange: (Long) -> Unit,
     onFocusChange: (Float) -> Unit,
     onWbChange: (WhiteBalancePreset) -> Unit,
+    onWbKelvinChange: (Int) -> Unit = {},
+    onWbTintChange: (Float) -> Unit = {},
+    onToggleAeLock: () -> Unit = {},
+    onToggleWbLock: () -> Unit = {},
     onToggleRaw: () -> Unit,
     onResetAuto: () -> Unit,
     onOpenLutSheet: () -> Unit,
@@ -160,36 +164,30 @@ fun BottomControlDeck(
             .background(PureBlack)
             .padding(bottom = 8.dp)
     ) {
-        // Optional Zoom RulerDial
+        // Rotary Arc Zoom Wheel (expanded when tapping active focal length or horizontal dragging pills)
         AnimatedVisibility(
             visible = state.showZoomDial && !state.showFilterStrip && !state.showFilmStripQuick && state.activeProTab == ProControlTab.NONE,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
-            val min = state.capabilities.minZoom
-            val max = state.capabilities.maxZoom.coerceAtLeast(min + 0.1f)
-            val logMin = kotlin.math.ln(min.coerceAtLeast(0.1f).toDouble())
-            val logMax = kotlin.math.ln(max.toDouble())
-            val frac = ((kotlin.math.ln(state.zoomRatio.coerceIn(min, max).toDouble()) - logMin) / (logMax - logMin)).toFloat()
-            val eqMm = (state.zoomRatio * 23f).roundToInt()
-            Surface(
-                color = GlassSurface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(0.5.dp, GlassBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                RulerDial(
-                    label = "LENS",
-                    valueText = "${eqMm}mm · ${String.format(Locale.US, "%.1f×", state.zoomRatio)}",
-                    fraction = frac.coerceIn(0f, 1f),
-                    onFractionChange = { f ->
-                        val ratio = kotlin.math.exp(logMin + f * (logMax - logMin)).toFloat()
-                        onZoomChange(ratio.coerceIn(min, max))
+            RotaryZoomControl(
+                zoomRatio = state.zoomRatio,
+                minZoom = state.capabilities.minZoom,
+                maxZoom = state.capabilities.maxZoom,
+                presets = state.capabilities.availableZoomPresets,
+                expanded = true,
+                hapticEnabled = state.settings.hapticEnabled,
+                iconRotationDeg = iconRotation,
+                onSelectPreset = { preset ->
+                    if (state.settings.hapticEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                )
-            }
+                    onSelectZoomPreset(preset)
+                },
+                onZoomChange = onZoomChange,
+                onToggleExpanded = onToggleZoomDial,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
         }
 
         // Quick 35mm Film Canister Strip (Doka SOOC)
@@ -239,7 +237,12 @@ fun BottomControlDeck(
                 )
                 CinemaDeckChip(
                     label = "ASSIST",
-                    active = state.settings.peakingEnabled || state.settings.zebraEnabled || state.settings.frameGuide.ratio != null,
+                    active = state.settings.peakingEnabled ||
+                        state.settings.zebraEnabled ||
+                        state.settings.falseColorEnabled ||
+                        state.settings.waveformEnabled ||
+                        state.settings.recordLutToVideo ||
+                        state.settings.frameGuide.ratio != null,
                     onClick = onOpenCinemaAssist,
                     modifier = Modifier.testTag("cinema_assist_button")
                 )
@@ -297,54 +300,28 @@ fun BottomControlDeck(
                 Spacer(modifier = Modifier.size(48.dp))
             }
 
-            // Center: Focal-length Zoom pills
-            Surface(
-                color = GlassSurface,
-                shape = RoundedCornerShape(99.dp),
-                border = BorderStroke(0.5.dp, GlassBorder)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    state.capabilities.availableZoomPresets.forEach { preset ->
-                        val isActive = kotlin.math.abs(state.zoomRatio - preset) < 0.25f
-                        val label = mapZoomToFocalMm(preset)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(if (isActive) AmberGold.copy(alpha = 0.22f) else Color.Transparent)
-                                .pointerInput(preset) {
-                                    detectTapGestures(
-                                        onTap = {
-                                            if (state.settings.hapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            onSelectZoomPreset(preset)
-                                        },
-                                        onLongPress = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onToggleZoomDial()
-                                        }
-                                    )
-                                }
-                                .padding(horizontal = 8.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = TelemetryTextStyle.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isActive) AmberGold else TextPrimary
-                                ),
-                                modifier = Modifier.rotate(iconRotation)
-                            )
+            // Center: Focal-length rotary zoom pills (collapsed when arc wheel is expanded above)
+            if (!state.showZoomDial || state.showFilterStrip || state.showFilmStripQuick || state.activeProTab != ProControlTab.NONE) {
+                RotaryZoomControl(
+                    zoomRatio = state.zoomRatio,
+                    minZoom = state.capabilities.minZoom,
+                    maxZoom = state.capabilities.maxZoom,
+                    presets = state.capabilities.availableZoomPresets,
+                    expanded = false,
+                    hapticEnabled = state.settings.hapticEnabled,
+                    iconRotationDeg = iconRotation,
+                    onSelectPreset = { preset ->
+                        if (state.settings.hapticEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
-                    }
-                }
+                        onSelectZoomPreset(preset)
+                    },
+                    onZoomChange = onZoomChange,
+                    onToggleExpanded = onToggleZoomDial,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
             }
 
             // Right: AI Framing toggle (in photo modes) or LUT icon (in video)
@@ -423,6 +400,10 @@ fun BottomControlDeck(
                 onShutterChange = onShutterChange,
                 onFocusChange = onFocusChange,
                 onWbChange = onWbChange,
+                onWbKelvinChange = onWbKelvinChange,
+                onWbTintChange = onWbTintChange,
+                onToggleAeLock = onToggleAeLock,
+                onToggleWbLock = onToggleWbLock,
                 onToggleRaw = onToggleRaw,
                 onResetAuto = onResetAuto,
                 modifier = Modifier.padding(bottom = 6.dp)
@@ -622,14 +603,6 @@ private fun CinemaDeckChip(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
-}
-
-private fun mapZoomToFocalMm(zoom: Float): String = when {
-    zoom < 0.8f -> "16mm"
-    zoom < 1.5f -> "23mm"
-    zoom < 2.6f -> "48mm"
-    zoom < 4.2f -> "75mm"
-    else -> "120mm"
 }
 
 @Composable

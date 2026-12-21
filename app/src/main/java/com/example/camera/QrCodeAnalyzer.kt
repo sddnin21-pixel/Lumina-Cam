@@ -126,7 +126,7 @@ class QrAndFrameAnalyzer(
                     onQrDetected(null)
                 } else {
                     val parsed = QrCodeActionHandler.parseQrContent(qr.rawValue.orEmpty())
-                    val mapped = QrCodeActionHandler.mapSensorCenterToViewfinder(
+                    val mappedRect = QrCodeActionHandler.mapSensorRectToViewfinder(
                         box = qr.boundingBox,
                         imageWidth = imgW,
                         imageHeight = imgH,
@@ -137,8 +137,13 @@ class QrAndFrameAnalyzer(
                     )
                     onQrDetected(
                         parsed.copy(
-                            normCenterX = mapped?.first,
-                            normCenterY = mapped?.second,
+                            normCenterX = mappedRect?.centerX?.coerceIn(0.08f, 0.92f),
+                            normCenterY = mappedRect?.centerY?.coerceIn(0.12f, 0.88f),
+                            normLeft = mappedRect?.left,
+                            normTop = mappedRect?.top,
+                            normRight = mappedRect?.right,
+                            normBottom = mappedRect?.bottom,
+                            boxWidthFraction = mappedRect?.widthFraction ?: 0f,
                             timestampMs = System.currentTimeMillis()
                         )
                     )

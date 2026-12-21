@@ -43,6 +43,10 @@ object ShaderPrograms {
         uniform float uZebraEnabled;
         uniform float uZebraThreshold;
 
+        uniform float uFalseColorEnabled;
+        uniform float uSkinToneWarmth;
+        uniform float uSkinToneProtection;
+
         ${SoocColorShader.UNIFORMS_GLSL}
 
         float lumOf(vec3 c) {
@@ -109,10 +113,28 @@ object ShaderPrograms {
                 color = clamp((color - 0.5) * (1.0 + uContrast * 0.65) + 0.5, 0.0, 1.0);
             }
 
-            // Saturation
+            // Saturation with optional skin-tone protection against oversaturation
+            float skinMask = 0.0;
+            {
+                float maxC = max(color.r, max(color.g, color.b));
+                float minC = min(color.r, min(color.g, color.b));
+                float chroma = maxC - minC;
+                float rOverG = smoothstep(-0.02, 0.14, color.r - color.g);
+                float gOverB = smoothstep(-0.02, 0.14, color.g - color.b);
+                float midLum = smoothstep(0.14, 0.30, l) * (1.0 - smoothstep(0.84, 0.98, l));
+                skinMask = rOverG * gOverB * smoothstep(0.05, 0.18, chroma) * (1.0 - smoothstep(0.55, 0.85, chroma)) * midLum;
+            }
             if (abs(uSaturation) > 0.005) {
                 float nl = lumOf(color);
-                color = clamp(mix(vec3(nl), color, 1.0 + uSaturation * 0.85), 0.0, 1.0);
+                float effectiveSat = uSaturation > 0.0
+                    ? uSaturation * (1.0 - skinMask * clamp(uSkinToneProtection, 0.0, 1.0) * 0.72)
+                    : uSaturation;
+                color = clamp(mix(vec3(nl), color, 1.0 + effectiveSat * 0.85), 0.0, 1.0);
+            }
+            if (abs(uSkinToneWarmth) > 0.005 && skinMask > 0.01) {
+                color.r = clamp(color.r + skinMask * uSkinToneWarmth * 0.06, 0.0, 1.0);
+                color.g = clamp(color.g + skinMask * uSkinToneWarmth * 0.02, 0.0, 1.0);
+                color.b = clamp(color.b - skinMask * uSkinToneWarmth * 0.04, 0.0, 1.0);
             }
 
             // SOOC Tone + 8-channel HSL + FX (Fade, Mist, Micro-Contrast, NR)
@@ -178,6 +200,30 @@ object ShaderPrograms {
                     float mask = smoothstep(thresh, thresh + 0.12, edge);
                     graded = mix(graded, uPeakingColor, mask * 0.90);
                 }
+            }
+
+            // Live-only False Color exposure monitoring (Blackmagic-style IRE palette)
+            if (uFalseColorEnabled > 0.5) {
+                float ire = lumOf(base);
+                vec3 fc;
+                if (ire < 0.05) {
+                    fc = vec3(0.45, 0.05, 0.75); // Crushed blacks -> purple
+                } else if (ire < 0.14) {
+                    fc = vec3(0.10, 0.25, 0.95); // Deep shadows -> blue
+                } else if (ire < 0.40) {
+                    fc = vec3(0.18, 0.75, 0.82); // Low mids -> cyan
+                } else if (ire < 0.48) {
+                    fc = vec3(0.18, 0.82, 0.35); // Middle gray ~18% -> green
+                } else if (ire < 0.62) {
+                    fc = vec3(0.95, 0.55, 0.68); // Skin tones -> pink
+                } else if (ire < 0.80) {
+                    fc = vec3(ire, ire, ire); // Neutral high mids -> monochrome
+                } else if (ire < 0.93) {
+                    fc = vec3(0.98, 0.86, 0.12); // Near highlight clip -> yellow
+                } else {
+                    fc = vec3(0.98, 0.14, 0.14); // Clipped highlights -> red
+                }
+                graded = fc;
             }
 
             gl_FragColor = vec4(graded, 1.0);

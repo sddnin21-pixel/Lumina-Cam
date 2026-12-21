@@ -21,6 +21,7 @@ class LuminaCamApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.example.camera.AppCrashLogger.install(applicationContext)
         settingsRepository = CameraSettingsRepository(applicationContext)
         mediaStoreRepository = MediaStoreRepository(applicationContext)
         configProfileRepository = ConfigProfileRepository(applicationContext)

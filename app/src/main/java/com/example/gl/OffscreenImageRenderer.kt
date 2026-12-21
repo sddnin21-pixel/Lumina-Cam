@@ -100,7 +100,7 @@ object OffscreenImageRenderer {
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uCameraTexture"), 0)
 
             val hasLut = lut != null && lutIntensity > 0.005f
-            if (hasLut && lut != null) {
+            if (hasLut) {
                 lutTex = uploadLut2D(lut)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex)
@@ -120,7 +120,7 @@ object OffscreenImageRenderer {
             // Optional depth mask for DSLR bokeh
             val bokehRadius = apertureToBlurRadius(aperture, maxOf(w, h))
             val useBokeh = depthMask != null && bokehRadius >= 0.4f
-            if (useBokeh && depthMask != null) {
+            if (useBokeh) {
                 maskTex = uploadBitmap2D(depthMask)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
@@ -179,6 +179,12 @@ object OffscreenImageRenderer {
             // Assist overlays explicitly disabled in offscreen capture output.
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uPeakingEnabled"), 0f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uZebraEnabled"), 0f)
+            val fcLoc = GLES20.glGetUniformLocation(program, "uFalseColorEnabled")
+            if (fcLoc >= 0) GLES20.glUniform1f(fcLoc, 0f)
+            val swLoc = GLES20.glGetUniformLocation(program, "uSkinToneWarmth")
+            if (swLoc >= 0) GLES20.glUniform1f(swLoc, libPatcher.skinToneWarmth)
+            val spLoc = GLES20.glGetUniformLocation(program, "uSkinToneProtection")
+            if (spLoc >= 0) GLES20.glUniform1f(spLoc, libPatcher.skinToneProtection)
 
             val verts = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
                 put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
