@@ -13,6 +13,7 @@ import com.example.data.model.AiSceneAdvice
 import com.example.data.model.AiTestResult
 import com.example.data.model.AiTestStepResult
 import com.example.data.model.AiUrlValidator
+import com.example.data.model.SoocPresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -236,11 +237,8 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
             onSuccess = { r ->
                 if (r.code in 200..299) {
                     val text = extractAssistantText(r.body)
-                    val lower = text.lowercase()
-                    val sawRed = lower.contains("red") || lower.contains("đỏ")
-                    val sawBlue = lower.contains("blue") || lower.contains("xanh")
-                    if (sawRed && sawBlue) {
-                        AiTestStepResult("Bước 3 · Vision 64×64", true, "Nhận diện đúng Trái Đỏ / Phải Xanh", t3Ms)
+                    if (isRedBlueVisionMatch(text)) {
+                        AiTestStepResult("Bước 3 · Vision 64×64", true, "Nhận diện đúng Trái Đỏ / Phải Xanh dương", t3Ms)
                     } else {
                         AiTestStepResult("Bước 3 · Vision 64×64", false, "Model không nhận đúng ảnh test: ${text.take(48)}", t3Ms)
                     }
@@ -271,25 +269,42 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
             val baseUrl = AiUrlValidator.normalizeBaseUrl(config.baseUrl)
             validateUrlPolicy(baseUrl, config.allowPublicHttpOverride)
             val jpegB64 = encodeResizedJpegBase64(bitmap, maxDim = config.imageMaxPx.coerceIn(384, 768), quality = config.jpegQuality)
+            val validPresetIds = SoocPresets.ALL.map { it.id }.toSet()
             val prompt = """
                 Bạn là trợ lý bố cục máy ảnh. Phân tích khung hình và trả về JSON duy nhất:
                 {"scene":"tên bối cảnh ngắn","instruction":"chỉ dẫn ngắn dưới 10 từ tiếng Việt",
                  "suggestedZoom":1.0,"suggestedPreset":"natural|muted|portrait|vivid|hdr_scape|cool_muted|slide|slide_faded|slide_mist|neg_soft|neg_pastel|neg_dense",
-                 "offsetX":0.0,"offsetY":0.0}
-                offsetX, offsetY trong khoảng [-0.4, 0.4] để đưa chủ thể về điểm mạnh.
+                 "subjectX":0.5,"subjectY":0.5,"targetX":0.333,"targetY":0.333}
+                subjectX, subjectY là vị trí chủ thể chính hiện tại trong khoảng [0, 1].
+                targetX, targetY là điểm mạnh 1/3 đề xuất đặt chủ thể trong khoảng [0, 1].
             """.trimIndent()
 
-            val text = callVisionChat(baseUrl, config, apiKey, prompt, jpegB64, maxTokens = 200)
+            val text = callVisionChat(baseUrl, config, apiKey, prompt, jpegB64, minTokens = 600)
             val obj = parseSafeJsonObject(text)
-            val preset = obj.optString("suggestedPreset", "natural")
+            val rawPreset = obj.optString("suggestedPreset", "").trim().lowercase()
+            val validatedPreset = if (rawPreset in validPresetIds) rawPreset else ""
+
+            val sx = obj.optDouble("subjectX", Double.NaN)
+            val sy = obj.optDouble("subjectY", Double.NaN)
+            val tx = obj.optDouble("targetX", Double.NaN)
+            val ty = obj.optDouble("targetY", Double.NaN)
+            val subjectX = if (sx.isFinite()) sx.toFloat().coerceIn(0.05f, 0.95f) else 0.5f
+            val subjectY = if (sy.isFinite()) sy.toFloat().coerceIn(0.05f, 0.95f) else 0.5f
+            val targetX = if (tx.isFinite()) tx.toFloat().coerceIn(0.1f, 0.9f) else if (subjectX < 0.5f) 0.333f else 0.667f
+            val targetY = if (ty.isFinite()) ty.toFloat().coerceIn(0.1f, 0.9f) else if (subjectY < 0.5f) 0.333f else 0.667f
+
             AiSceneAdvice(
-                sceneLabel = obj.optString("scene", "Khung hình"),
-                tip = obj.optString("instruction", "Giữ máy ổn định và cân bằng đường chân trời"),
-                suggestedZoom = obj.optDouble("suggestedZoom", 1.0).toFloat().coerceIn(0.6f, 5.0f),
-                recommendedPresetId = preset,
-                recommendedSoocId = preset,
-                targetOffsetX = obj.optDouble("offsetX", 0.0).toFloat().coerceIn(-0.4f, 0.4f),
-                targetOffsetY = obj.optDouble("offsetY", 0.0).toFloat().coerceIn(-0.4f, 0.4f),
+                sceneLabel = obj.optString("scene", "Khung hình").ifBlank { "Khung hình" },
+                tip = obj.optString("instruction", "Đưa chủ thể về điểm mạnh 1/3").ifBlank { "Đưa chủ thể về điểm mạnh 1/3" },
+                suggestedZoom = obj.optDouble("suggestedZoom", 1.0).let { if (it.isFinite()) it.toFloat() else 1.0f }.coerceIn(0.6f, 5.0f),
+                recommendedPresetId = validatedPreset,
+                recommendedSoocId = validatedPreset,
+                subjectX = subjectX,
+                subjectY = subjectY,
+                targetX = targetX,
+                targetY = targetY,
+                targetOffsetX = targetX - subjectX,
+                targetOffsetY = targetY - subjectY,
                 fromOnlineAi = true
             )
         }
@@ -304,20 +319,23 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
             val baseUrl = AiUrlValidator.normalizeBaseUrl(config.baseUrl)
             validateUrlPolicy(baseUrl, config.allowPublicHttpOverride)
             val jpegB64 = encodeResizedJpegBase64(bitmap, maxDim = config.imageMaxPx.coerceIn(512, 1024), quality = config.jpegQuality)
+            val validPresetIds = SoocPresets.ALL.map { it.id }.toSet()
             val prompt = """
                 Bạn là nhiếp ảnh gia biên tập. Nhận xét bức ảnh ngắn gọn bằng tiếng Việt và trả về JSON duy nhất:
                 {"score":8,"composition":"nhận xét bố cục","lighting":"nhận xét ánh sáng",
                  "colorAdvice":"gợi ý chỉnh màu","suggestedPreset":"natural|portrait|vivid|slide|neg_soft|neg_dense"}
             """.trimIndent()
 
-            val text = callVisionChat(baseUrl, config, apiKey, prompt, jpegB64, maxTokens = 400)
+            val text = callVisionChat(baseUrl, config, apiKey, prompt, jpegB64, minTokens = 600)
             val obj = parseSafeJsonObject(text)
+            val rawPreset = obj.optString("suggestedPreset", "").trim().lowercase()
+            val validatedPreset = if (rawPreset in validPresetIds) rawPreset else "natural"
             AiPhotoCritique(
                 score = obj.optInt("score", 8).coerceIn(1, 10),
                 summary = obj.optString("composition", "Bố cục cân đối."),
                 strength = obj.optString("lighting", "Ánh sáng tự nhiên tốt."),
                 improvement = obj.optString("colorAdvice", "Giữ tương phản vừa phải."),
-                recommendedSoocId = obj.optString("suggestedPreset", "natural")
+                recommendedSoocId = validatedPreset
             )
         }
     }
@@ -328,7 +346,7 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
         apiKey: String,
         prompt: String,
         jpegBase64: String,
-        maxTokens: Int
+        minTokens: Int
     ): String {
         val chatPath = AiUrlValidator.normalizePath(config.chatPath, "/chat/completions")
         val contentArr = JSONArray()
@@ -343,6 +361,11 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
                             .put("detail", config.detailLevel.value)
                     )
             )
+        val tokens = maxOf(minTokens, config.maxTokens).coerceIn(600, 2048)
+        var useMaxCompletion = config.useMaxCompletionTokens
+        var includeResponseFormat = config.jsonMode == AiJsonMode.AUTO && config.supportsResponseFormat
+        val timeoutMs = config.timeoutSec.coerceIn(5, 60) * 1000
+
         val payload = JSONObject().apply {
             put("model", config.modelId.trim())
             val msgs = JSONArray()
@@ -352,19 +375,43 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
             msgs.put(JSONObject().put("role", "user").put("content", contentArr))
             put("messages", msgs)
             put("temperature", config.temperature.toDouble())
-            val tokens = maxTokens.coerceAtMost(config.maxTokens.coerceIn(128, 2048))
-            if (config.useMaxCompletionTokens) put("max_completion_tokens", tokens) else put("max_tokens", tokens)
-            if (config.jsonMode == AiJsonMode.AUTO && config.supportsResponseFormat) {
+            if (useMaxCompletion) put("max_completion_tokens", tokens) else put("max_tokens", tokens)
+            if (includeResponseFormat) {
                 put("response_format", JSONObject().put("type", "json_object"))
             }
         }
-        val resp = executeRequest(
+
+        var resp = executeRequest(
             urlStr = "$baseUrl$chatPath",
             method = "POST",
             apiKey = apiKey,
             body = payload.toString(),
-            timeoutMs = config.timeoutSec.coerceIn(5, 60) * 1000
+            timeoutMs = timeoutMs
         )
+        // Retry once/twice on HTTP 400 parameter incompatibilities (max_completion_tokens / response_format)
+        repeat(2) {
+            if (resp.code != 400) return@repeat
+            var retried = false
+            if (!useMaxCompletion && resp.body.contains("max_completion_tokens", ignoreCase = true)) {
+                useMaxCompletion = true
+                payload.remove("max_tokens")
+                payload.put("max_completion_tokens", tokens)
+                retried = true
+            } else if (includeResponseFormat && resp.body.contains("response_format", ignoreCase = true)) {
+                includeResponseFormat = false
+                payload.remove("response_format")
+                retried = true
+            }
+            if (retried) {
+                resp = executeRequest(
+                    urlStr = "$baseUrl$chatPath",
+                    method = "POST",
+                    apiKey = apiKey,
+                    body = payload.toString(),
+                    timeoutMs = timeoutMs
+                )
+            }
+        }
         if (resp.code !in 200..299) {
             error("HTTP ${resp.code}: ${extractErrorMessage(resp.body)}")
         }
@@ -426,12 +473,70 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
         }
     }
 
-    private fun extractAssistantText(rawBody: String): String {
-        val root = JSONObject(rawBody)
-        val choices = root.optJSONArray("choices") ?: return ""
-        val first = choices.optJSONObject(0) ?: return ""
-        val msg = first.optJSONObject("message") ?: return ""
-        return msg.optString("content", "").trim()
+    private fun extractAssistantText(rawBody: String): String = extractAssistantTextFromBody(rawBody)
+
+    companion object {
+        internal fun extractAssistantTextFromBody(rawBody: String): String {
+            return runCatching {
+                val root = JSONObject(rawBody)
+                val choices = root.optJSONArray("choices") ?: return ""
+                val first = choices.optJSONObject(0) ?: return ""
+                val msg = first.optJSONObject("message") ?: return ""
+                if (msg.isNull("content")) return ""
+                val rawContent = msg.opt("content") ?: return ""
+                when (rawContent) {
+                    is String -> rawContent.trim()
+                    is JSONArray -> {
+                        val sb = StringBuilder()
+                        for (i in 0 until rawContent.length()) {
+                            val part = rawContent.opt(i)
+                            when (part) {
+                                is String -> sb.append(part)
+                                is JSONObject -> {
+                                    val type = part.optString("type", "")
+                                    if (type.isBlank() || type.equals("text", ignoreCase = true)) {
+                                        if (!part.isNull("text")) {
+                                            sb.append(part.optString("text", ""))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        sb.toString().trim()
+                    }
+                    else -> ""
+                }
+            }.getOrDefault("")
+        }
+
+        internal fun isRedBlueVisionMatch(rawText: String): Boolean {
+            val obj = runCatching { parseSafeJsonObjectStatic(rawText) }.getOrNull() ?: return false
+            val left = obj.optString("left", "").trim().lowercase()
+            val right = obj.optString("right", "").trim().lowercase()
+            if (left.isEmpty() || right.isEmpty()) return false
+
+            val leftIsRed = (left.contains("red") || left.contains("đỏ") || left.contains("do")) &&
+                !left.contains("blue") && !left.contains("green") && !left.contains("xanh")
+            val rightIsGreen = right.contains("green") || right.contains("xanh lá") ||
+                right.contains("xanh la") || right.contains("lục") || right.contains("luc")
+            val rightIsBlue = (right.contains("blue") || right.contains("xanh dương") ||
+                right.contains("xanh duong") || right.contains("xanh biển") ||
+                right.contains("xanh bien") || right.contains("lam")) && !rightIsGreen && !right.contains("red")
+
+            return leftIsRed && rightIsBlue
+        }
+
+        internal fun parseSafeJsonObjectStatic(rawText: String): JSONObject {
+            val cleaned = rawText
+                .replace(Regex("^```json\\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^```\\s*"), "")
+                .replace(Regex("\\s*```$"), "")
+                .trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            val slice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+            return JSONObject(slice)
+        }
     }
 
     private fun extractErrorMessage(rawBody: String): String {
@@ -444,17 +549,7 @@ class OpenAiCompatibleAdvisorProvider : SceneAdvisorProvider {
         }.getOrDefault(rawBody.take(120))
     }
 
-    private fun parseSafeJsonObject(rawText: String): JSONObject {
-        val cleaned = rawText
-            .replace(Regex("^```json\\s*", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^```\\s*"), "")
-            .replace(Regex("\\s*```$"), "")
-            .trim()
-        val start = cleaned.indexOf('{')
-        val end = cleaned.lastIndexOf('}')
-        val slice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
-        return JSONObject(slice)
-    }
+    private fun parseSafeJsonObject(rawText: String): JSONObject = parseSafeJsonObjectStatic(rawText)
 
     private fun generateRedBlueTestPngBase64(): String {
         val bmp = createBitmap(64, 64)

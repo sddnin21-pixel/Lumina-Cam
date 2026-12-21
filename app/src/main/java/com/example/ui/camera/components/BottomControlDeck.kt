@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -127,6 +128,7 @@ fun BottomControlDeck(
     onSnapshotClick: () -> Unit,
     onSwitchCamera: () -> Unit,
     onOpenGallery: () -> Unit,
+    onOpenQuickSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -441,116 +443,146 @@ fun BottomControlDeck(
             )
         }
 
-        // Primary Shutter Row
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
+        // Primary Shutter Row (centered shutter, thumb-reachable Quick Settings on the right in all modes)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 2.dp)
+                .padding(horizontal = 12.dp, vertical = 2.dp)
         ) {
-            if (state.isRecording) {
-                Surface(
-                    onClick = onPauseResumeClick,
-                    color = GlassSurface,
-                    shape = CircleShape,
-                    border = BorderStroke(0.5.dp, GlassBorder),
-                    modifier = Modifier.size(52.dp).testTag("pause_resume_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (state.isRecordingPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                            contentDescription = stringResource(R.string.cd_pause_resume),
-                            tint = TextPrimary,
-                            modifier = Modifier.size(24.dp).rotate(iconRotation)
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    onClick = onOpenGallery,
-                    color = GlassSurface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier.size(52.dp).testTag("gallery_thumbnail_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        val latest = state.latestMedia
-                        if (latest != null) {
-                            AsyncImage(
-                                model = latest.uri,
-                                contentDescription = stringResource(R.string.cd_gallery),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .rotate(iconRotation)
-                            )
-                        } else {
+            Box(modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
+                if (state.isRecording) {
+                    Surface(
+                        onClick = onPauseResumeClick,
+                        color = GlassSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(0.5.dp, GlassBorder),
+                        modifier = Modifier.size(48.dp).testTag("pause_resume_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Outlined.PhotoLibrary,
-                                contentDescription = stringResource(R.string.cd_gallery),
-                                tint = TextPrimary.copy(alpha = 0.75f),
-                                modifier = Modifier.size(22.dp).rotate(iconRotation)
+                                imageVector = if (state.isRecordingPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = stringResource(R.string.cd_pause_resume),
+                                tint = TextPrimary,
+                                modifier = Modifier.size(24.dp).rotate(iconRotation)
                             )
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = onOpenGallery,
+                        color = GlassSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier.size(48.dp).testTag("gallery_thumbnail_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            val latest = state.latestMedia
+                            if (latest != null) {
+                                AsyncImage(
+                                    model = latest.uri,
+                                    contentDescription = stringResource(R.string.cd_gallery),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .rotate(iconRotation)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.PhotoLibrary,
+                                    contentDescription = stringResource(R.string.cd_gallery),
+                                    tint = TextPrimary.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(22.dp).rotate(iconRotation)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            ShutterButton(
-                isVideoMode = isVideo,
-                isRecording = state.isRecording,
-                isBusy = state.isCapturing,
-                onClick = {
-                    if (state.settings.hapticEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Box(modifier = Modifier.align(Alignment.Center)) {
+                ShutterButton(
+                    isVideoMode = isVideo,
+                    isRecording = state.isRecording,
+                    isBusy = state.isCapturing,
+                    onClick = {
+                        if (state.settings.hapticEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        onShutterClick()
                     }
-                    onShutterClick()
-                }
-            )
+                )
+            }
 
-            if (state.isRecording) {
-                Surface(
-                    onClick = onSnapshotClick,
-                    color = GlassSurface,
-                    shape = CircleShape,
-                    border = BorderStroke(0.5.dp, GlassBorder),
-                    modifier = Modifier.size(52.dp).testTag("video_snapshot_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoCamera,
-                            contentDescription = stringResource(R.string.cd_snapshot),
-                            tint = TextPrimary,
-                            modifier = Modifier.size(22.dp).rotate(iconRotation)
-                        )
-                    }
-                }
-            } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
                 Surface(
                     onClick = {
                         if (state.settings.hapticEnabled) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
-                        flipDegrees += 180f
-                        onSwitchCamera()
+                        onOpenQuickSettings()
                     },
                     color = GlassSurface,
                     shape = CircleShape,
                     border = BorderStroke(0.5.dp, GlassBorder),
-                    modifier = Modifier.size(52.dp).testTag("switch_camera_button")
+                    modifier = Modifier.size(48.dp).testTag("quick_settings_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.Cameraswitch,
-                            contentDescription = stringResource(R.string.cd_switch_camera),
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = stringResource(R.string.cd_quick_settings),
                             tint = TextPrimary,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .rotate(iconRotation)
-                                .graphicsLayer { rotationY = animatedFlip }
+                            modifier = Modifier.size(21.dp).rotate(iconRotation)
                         )
+                    }
+                }
+
+                if (state.isRecording) {
+                    Surface(
+                        onClick = onSnapshotClick,
+                        color = GlassSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(0.5.dp, GlassBorder),
+                        modifier = Modifier.size(48.dp).testTag("video_snapshot_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoCamera,
+                                contentDescription = stringResource(R.string.cd_snapshot),
+                                tint = TextPrimary,
+                                modifier = Modifier.size(22.dp).rotate(iconRotation)
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = {
+                            if (state.settings.hapticEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            flipDegrees += 180f
+                            onSwitchCamera()
+                        },
+                        color = GlassSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(0.5.dp, GlassBorder),
+                        modifier = Modifier.size(48.dp).testTag("switch_camera_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Cameraswitch,
+                                contentDescription = stringResource(R.string.cd_switch_camera),
+                                tint = TextPrimary,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .rotate(iconRotation)
+                                    .graphicsLayer { rotationY = animatedFlip }
+                            )
+                        }
                     }
                 }
             }

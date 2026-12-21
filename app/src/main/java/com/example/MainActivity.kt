@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleHiRes = cameraViewModel::setHiResEnabled,
                                 onToggleRaw = cameraViewModel::setRawEnabled,
                                 onToggleLivePhoto = cameraViewModel::setLivePhotoEnabled,
+                                onToggleQrScan = cameraViewModel::setQrScanEnabled,
                                 onSelectCodec = cameraViewModel::setVideoCodec,
                                 onToggleVuMeter = cameraViewModel::setVuMeterEnabled,
                                 onToggleShutterSound = cameraViewModel::setShutterSoundEnabled,

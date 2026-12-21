@@ -46,6 +46,8 @@
     <string name="settings_raw_unsupported">Thiết bị không hỗ trợ cảm biến RAW</string>
     <string name="settings_live_photo">Motion Photo (Live Photo)</string>
     <string name="settings_live_photo_desc">Nhúng video MP4 ~3s vào ảnh JPEG chuẩn Android (_MP.jpg)</string>
+    <string name="settings_qr_scan">Quét mã QR</string>
+    <string name="settings_qr_scan_desc">Tự nhận diện mã QR ở chế độ ẢNH và hiện gợi ý chạm để mở</string>
     <string name="live_photo_badge">LIVE</string>
 
     <!-- Pro controls -->

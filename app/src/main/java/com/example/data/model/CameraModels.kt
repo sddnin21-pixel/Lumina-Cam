@@ -128,9 +128,29 @@ enum class AiFramingStage {
     SUGGESTION
 }
 
+enum class QrContentType {
+    URL, WIFI, PHONE, SMS, EMAIL, GEO, CONTACT, CALENDAR, TEXT
+}
+
+data class QrDetectionState(
+    val rawValue: String,
+    val contentType: QrContentType,
+    val displayTitle: String,
+    val displaySubtitle: String,
+    val actionLabel: String,
+    val wifiPassword: String? = null,
+    val normCenterX: Float? = null,
+    val normCenterY: Float? = null,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 data class AiFramingState(
     val stage: AiFramingStage = AiFramingStage.OFF,
     val advice: AiSceneAdvice? = null,
+    val subjectX: Float = 0.5f,
+    val subjectY: Float = 0.5f,
+    val targetX: Float = 0.333f,
+    val targetY: Float = 0.333f,
     val targetOffsetX: Float = 0f,
     val targetOffsetY: Float = 0f,
     val isAligned: Boolean = false,
@@ -232,6 +252,7 @@ data class CameraSettings(
     val anamorphicFactor: AnamorphicFactor = AnamorphicFactor.X1_0,
     val shutterDisplayMode: ShutterDisplayMode = ShutterDisplayMode.ANGLE,
     val enableLivePhoto: Boolean = false,
+    val enableQrScan: Boolean = true,
     // Stage 2: SOOC & DSLR Bokeh
     val activeSoocId: String = "natural",
     val soocIntensity: Float = 1f,
@@ -355,5 +376,6 @@ data class CameraUiState(
     val galleryCritique: AiPhotoCritique? = null,
     val galleryCritiqueLoading: Boolean = false,
     val galleryCritiqueError: String? = null,
-    val cacheSizeBytes: Long = 0L
+    val cacheSizeBytes: Long = 0L,
+    val qrDetection: QrDetectionState? = null
 )

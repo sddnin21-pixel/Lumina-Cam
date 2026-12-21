@@ -40,15 +40,47 @@ class OrientationAndLevelMonitor(
     private val orientationListener = object : OrientationEventListener(context) {
         override fun onOrientationChanged(orientation: Int) {
             if (orientation == ORIENTATION_UNKNOWN) return
-            val (surfaceRotation, iconDeg) = when (orientation) {
-                in 45..134 -> Surface.ROTATION_270 to 270
-                in 135..224 -> Surface.ROTATION_180 to 180
-                in 225..314 -> Surface.ROTATION_90 to 90
-                else -> Surface.ROTATION_0 to 0
+            val candidateDeg = when (lastIconDegrees) {
+                0 -> when (orientation) {
+                    in 55..134 -> 270
+                    in 135..224 -> 180
+                    in 225..305 -> 90
+                    else -> 0
+                }
+                90 -> when (orientation) {
+                    in 325..359, in 0..44 -> 0
+                    in 125..214 -> 180
+                    in 45..124 -> 270
+                    else -> 90
+                }
+                180 -> when (orientation) {
+                    in 45..124 -> 270
+                    in 235..314 -> 90
+                    in 315..359, in 0..44 -> 0
+                    else -> 180
+                }
+                270 -> when (orientation) {
+                    in 315..359, in 0..34 -> 0
+                    in 145..224 -> 180
+                    in 225..314 -> 90
+                    else -> 270
+                }
+                else -> when (orientation) {
+                    in 45..134 -> 270
+                    in 135..224 -> 180
+                    in 225..314 -> 90
+                    else -> 0
+                }
             }
-            if (iconDeg != lastIconDegrees) {
-                lastIconDegrees = iconDeg
-                onRotationChanged(surfaceRotation, iconDeg)
+            if (candidateDeg != lastIconDegrees) {
+                lastIconDegrees = candidateDeg
+                val surfaceRotation = when (candidateDeg) {
+                    270 -> Surface.ROTATION_270
+                    180 -> Surface.ROTATION_180
+                    90 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+                onRotationChanged(surfaceRotation, candidateDeg)
             }
         }
     }

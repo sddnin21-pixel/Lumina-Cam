@@ -1,0 +1,220 @@
+package com.example.camera
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import com.example.data.model.AnamorphicFactor
+import com.example.data.model.AspectRatioOption
+import com.example.data.model.QrDetectionState
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Lightweight shared ImageAnalysis analyzer:
+ * - Caches the latest YUV_420_888 frame bytes for zero-shutter AI Framing & live GUIDING tracking.
+ * - Runs ML Kit Barcode Scanning (QR_CODE only) throttled to ~5 fps when active and unpaused.
+ * - Always closes ImageProxy safely in all paths to avoid stalling the camera pipeline.
+ */
+class QrAndFrameAnalyzer(
+    private val isQrEnabled: () -> Boolean,
+    private val isPaused: () -> Boolean,
+    private val isFrontCamera: () -> Boolean,
+    private val aspectRatioProvider: () -> AspectRatioOption,
+    private val anamorphicProvider: () -> AnamorphicFactor,
+    private val onQrDetected: (QrDetectionState?) -> Unit
+) : ImageAnalysis.Analyzer {
+
+    data class CachedYuvFrame(
+        val nv21: ByteArray,
+        val width: Int,
+        val height: Int,
+        val rotationDegrees: Int,
+        val isFrontCamera: Boolean,
+        val timestampMs: Long
+    )
+
+    private val scanner by lazy {
+        val options = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        BarcodeScanning.getClient(options)
+    }
+
+    private val isBusyScanning = AtomicBoolean(false)
+    private val latestFrame = AtomicReference<CachedYuvFrame?>(null)
+    private var lastQrScanMs = 0L
+    private var lastFrameCacheMs = 0L
+
+    /**
+     * Converts the most recent cached YUV frame into a properly rotated Bitmap (max ~640px).
+     * Returns null if no recent frame (<= 1.5s old) is available.
+     */
+    fun getLatestBitmap(maxDim: Int = 640): Bitmap? {
+        val frame = latestFrame.get() ?: return null
+        if (System.currentTimeMillis() - frame.timestampMs > 1500L) return null
+        return runCatching {
+            val yuv = YuvImage(frame.nv21, ImageFormat.NV21, frame.width, frame.height, null)
+            val jpegOut = ByteArrayOutputStream()
+            yuv.compressToJpeg(Rect(0, 0, frame.width, frame.height), 80, jpegOut)
+            val bytes = jpegOut.toByteArray()
+            val sample = computeSampleSize(frame.width, frame.height, maxDim)
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            rotateAndMirrorBitmap(decoded, frame.rotationDegrees, frame.isFrontCamera)
+        }.getOrNull()
+    }
+
+    @androidx.camera.core.ExperimentalGetImage
+    override fun analyze(imageProxy: ImageProxy) {
+        val now = System.currentTimeMillis()
+
+        // Cache latest frame at ~4 fps for zero-shutter AI Framing & live GUIDING updates
+        if (now - lastFrameCacheMs >= 240L) {
+            lastFrameCacheMs = now
+            runCatching { imageProxyToNv21(imageProxy) }.getOrNull()?.let { nv21 ->
+                latestFrame.set(
+                    CachedYuvFrame(
+                        nv21 = nv21,
+                        width = imageProxy.width,
+                        height = imageProxy.height,
+                        rotationDegrees = imageProxy.imageInfo.rotationDegrees,
+                        isFrontCamera = isFrontCamera(),
+                        timestampMs = now
+                    )
+                )
+            }
+        }
+
+        if (!isQrEnabled() || isPaused()) {
+            imageProxy.close()
+            return
+        }
+
+        // Throttle QR scanning to ~5 fps
+        if (now - lastQrScanMs < 200L || !isBusyScanning.compareAndSet(false, true)) {
+            imageProxy.close()
+            return
+        }
+
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) {
+            isBusyScanning.set(false)
+            imageProxy.close()
+            return
+        }
+
+        lastQrScanMs = now
+        val rotation = imageProxy.imageInfo.rotationDegrees
+        val imgW = imageProxy.width
+        val imgH = imageProxy.height
+        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
+
+        scanner.process(inputImage)
+            .addOnSuccessListener { barcodes ->
+                val qr = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                if (qr == null) {
+                    onQrDetected(null)
+                } else {
+                    val parsed = QrCodeActionHandler.parseQrContent(qr.rawValue.orEmpty())
+                    val mapped = QrCodeActionHandler.mapSensorCenterToViewfinder(
+                        box = qr.boundingBox,
+                        imageWidth = imgW,
+                        imageHeight = imgH,
+                        rotationDegrees = rotation,
+                        isFrontCamera = isFrontCamera(),
+                        aspectRatio = aspectRatioProvider(),
+                        anamorphicFactor = anamorphicProvider()
+                    )
+                    onQrDetected(
+                        parsed.copy(
+                            normCenterX = mapped?.first,
+                            normCenterY = mapped?.second,
+                            timestampMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+            .addOnFailureListener {
+                // Keep camera preview uninterrupted on transient scanner errors
+            }
+            .addOnCompleteListener {
+                isBusyScanning.set(false)
+                imageProxy.close()
+            }
+    }
+
+    fun close() {
+        latestFrame.set(null)
+        runCatching { scanner.close() }
+    }
+
+    companion object {
+        fun rotateAndMirrorBitmap(src: Bitmap, rotationDegrees: Int, mirror: Boolean): Bitmap {
+            if (rotationDegrees == 0 && !mirror) return src
+            val matrix = Matrix().apply {
+                if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
+                if (mirror) postScale(-1f, 1f)
+            }
+            val transformed = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+            if (transformed !== src && !src.isRecycled) src.recycle()
+            return transformed
+        }
+
+        private fun computeSampleSize(width: Int, height: Int, maxDim: Int): Int {
+            var sample = 1
+            while (width / sample > maxDim * 1.4f || height / sample > maxDim * 1.4f) {
+                sample *= 2
+            }
+            return sample
+        }
+
+        private fun imageProxyToNv21(image: ImageProxy): ByteArray? {
+            if (image.planes.size < 3) return null
+            val width = image.width
+            val height = image.height
+            val yPlane = image.planes[0]
+            val uPlane = image.planes[1]
+            val vPlane = image.planes[2]
+
+            val ySize = width * height
+            val out = ByteArray(ySize + (ySize / 2))
+
+            val yBuf = yPlane.buffer
+            val yRowStride = yPlane.rowStride
+            val yPixelStride = yPlane.pixelStride
+            var pos = 0
+            for (row in 0 until height) {
+                val rowStart = row * yRowStride
+                for (col in 0 until width) {
+                    out[pos++] = yBuf.get(rowStart + col * yPixelStride)
+                }
+            }
+
+            val vBuf = vPlane.buffer
+            val uBuf = uPlane.buffer
+            val chromaRowStride = vPlane.rowStride
+            val chromaPixelStride = vPlane.pixelStride
+            val uRowStride = uPlane.rowStride
+            val uPixelStride = uPlane.pixelStride
+            val halfH = height / 2
+            val halfW = width / 2
+            for (row in 0 until halfH) {
+                for (col in 0 until halfW) {
+                    out[pos++] = vBuf.get(row * chromaRowStride + col * chromaPixelStride)
+                    out[pos++] = uBuf.get(row * uRowStride + col * uPixelStride)
+                }
+            }
+            return out
+        }
+    }
+}

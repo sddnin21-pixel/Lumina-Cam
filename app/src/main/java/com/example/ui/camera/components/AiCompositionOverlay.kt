@@ -23,9 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,17 +34,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateFloatAsState
+import kotlin.math.atan2
+import kotlin.math.hypot
 import com.example.data.model.AiFramingStage
 import com.example.data.model.AiFramingState
 import com.example.ui.theme.CinemaAmber
@@ -67,6 +72,7 @@ import kotlin.math.sin
 @Composable
 fun AiCompositionOverlay(
     state: AiFramingState,
+    deviceRotationDeg: Int = 0,
     onContinueZoom: () -> Unit,
     onApplySuggestedPreset: (String) -> Unit,
     onUndoPreset: () -> Unit,
@@ -75,6 +81,11 @@ fun AiCompositionOverlay(
 ) {
     if (state.stage == AiFramingStage.OFF) return
 
+    val uiRotation by animateFloatAsState(
+        targetValue = -deviceRotationDeg.toFloat(),
+        animationSpec = tween(260),
+        label = "ai_ui_rot"
+    )
     val infinite = rememberInfiniteTransition(label = "ai_framing_anim")
     val phase by infinite.animateFloat(
         initialValue = 0f,
@@ -95,7 +106,7 @@ fun AiCompositionOverlay(
                     val baseR = minOf(size.width, size.height) * 0.24f
                     for (i in 0 until 20) {
                         val angle = phase + i * 0.314f
-                        val r = baseR * (0.72f + 0.35f * sin(phase * 1.5f + i).toFloat())
+                        val r = baseR * (0.72f + 0.35f * sin(phase * 1.5f + i))
                         val px = cx + cos(angle) * r
                         val py = cy + sin(angle) * r
                         drawCircle(
@@ -107,36 +118,67 @@ fun AiCompositionOverlay(
                 }
                 AiHintPill(
                     text = "AI đang đọc bố cục...",
+                    sourceLabel = null,
                     onDismiss = onDismiss,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 18.dp)
+                        .rotate(uiRotation)
                 )
             }
 
             AiFramingStage.GUIDING -> {
                 val aligned = state.isAligned
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val tx = cx + state.targetOffsetX * size.width * 0.36f
-                    val ty = cy + state.targetOffsetY * size.height * 0.36f
+                    val sx = state.subjectX.coerceIn(0.05f, 0.95f) * size.width
+                    val sy = state.subjectY.coerceIn(0.05f, 0.95f) * size.height
+                    val tx = state.targetX.coerceIn(0.08f, 0.92f) * size.width
+                    val ty = state.targetY.coerceIn(0.08f, 0.92f) * size.height
                     val ringColor = if (aligned) PeakingGreen else CinemaAmber
+                    val dist = hypot(tx - sx, ty - sy)
 
-                    // Dashed vector from center to target ring
-                    drawLine(
-                        color = ringColor.copy(alpha = 0.85f),
-                        start = Offset(cx, cy),
-                        end = Offset(tx, ty),
-                        strokeWidth = 2.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), phase * 12f)
+                    // Dashed vector + arrowhead from subject dot to rule-of-thirds target ring
+                    if (dist > 14.dp.toPx()) {
+                        drawLine(
+                            color = ringColor.copy(alpha = 0.85f),
+                            start = Offset(sx, sy),
+                            end = Offset(tx, ty),
+                            strokeWidth = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), phase * 12f)
+                        )
+                        val angle = atan2((ty - sy).toDouble(), (tx - sx).toDouble())
+                        val headLen = 10.dp.toPx()
+                        val endX = (tx - cos(angle) * 22.dp.toPx()).toFloat()
+                        val endY = (ty - sin(angle) * 22.dp.toPx()).toFloat()
+                        val arrowPath = Path().apply {
+                            moveTo(endX, endY)
+                            lineTo(
+                                (endX - headLen * cos(angle - 0.5)).toFloat(),
+                                (endY - headLen * sin(angle - 0.5)).toFloat()
+                            )
+                            moveTo(endX, endY)
+                            lineTo(
+                                (endX - headLen * cos(angle + 0.5)).toFloat(),
+                                (endY - headLen * sin(angle + 0.5)).toFloat()
+                            )
+                        }
+                        drawPath(arrowPath, color = ringColor, style = Stroke(width = 2.dp.toPx()))
+                    }
+
+                    // Subject dot (current subject centroid)
+                    drawCircle(
+                        color = Color.White,
+                        radius = 6.dp.toPx(),
+                        center = Offset(sx, sy)
                     )
-                    // Center crosshair star
-                    val arm = 10.dp.toPx()
-                    drawLine(Color.White.copy(alpha = 0.9f), Offset(cx - arm, cy), Offset(cx + arm, cy), 1.6.dp.toPx())
-                    drawLine(Color.White.copy(alpha = 0.9f), Offset(cx, cy - arm), Offset(cx, cy + arm), 1.6.dp.toPx())
+                    drawCircle(
+                        color = ringColor,
+                        radius = 10.dp.toPx(),
+                        center = Offset(sx, sy),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
 
-                    // Target Ring
+                    // Target Ring (rule-of-thirds destination)
                     drawCircle(
                         color = ringColor,
                         radius = 22.dp.toPx(),
@@ -149,13 +191,16 @@ fun AiCompositionOverlay(
                         center = Offset(tx, ty)
                     )
                 }
+                val sourceTag = if (state.advice?.fromOnlineAi == true) "AI Online" else "Offline"
                 AiHintPill(
-                    text = if (aligned) "Đã khớp bố cục — giữ yên!" else (state.advice?.tip ?: "Căn vào vòng tròn mục tiêu"),
+                    text = if (aligned) "Đã khớp bố cục — giữ yên!" else (state.advice?.tip ?: "Căn chủ thể vào vòng mục tiêu"),
+                    sourceLabel = sourceTag,
                     accent = if (aligned) PeakingGreen else CinemaAmber,
                     onDismiss = onDismiss,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 18.dp)
+                        .rotate(uiRotation)
                 )
             }
 
@@ -185,6 +230,7 @@ fun AiCompositionOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 18.dp)
+                        .rotate(uiRotation)
                         .clickable { onContinueZoom() }
                         .testTag("ai_continue_zoom_button"),
                     shape = RoundedCornerShape(999.dp),
@@ -218,7 +264,8 @@ fun AiCompositionOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .rotate(uiRotation),
                     shape = RoundedCornerShape(16.dp),
                     color = GlassSurface,
                     border = androidx.compose.foundation.BorderStroke(0.8.dp, CinemaAmber.copy(alpha = 0.55f))
@@ -242,6 +289,13 @@ fun AiCompositionOverlay(
                                     color = InkPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (advice.fromOnlineAi) "· AI Online" else "· Offline",
+                                    color = CinemaAmber,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                             Icon(
@@ -287,7 +341,7 @@ fun AiCompositionOverlay(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        Icons.Outlined.Undo,
+                                        Icons.AutoMirrored.Outlined.Undo,
                                         contentDescription = "Hoàn tác",
                                         tint = InkPrimary,
                                         modifier = Modifier.size(14.dp)
@@ -309,6 +363,7 @@ fun AiCompositionOverlay(
 @Composable
 private fun AiHintPill(
     text: String,
+    sourceLabel: String? = null,
     accent: Color = CinemaAmber,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -331,9 +386,9 @@ private fun AiHintPill(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = text,
+                text = if (sourceLabel != null) "[$sourceLabel] $text" else text,
                 color = InkPrimary,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1
             )

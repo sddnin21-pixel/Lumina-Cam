@@ -111,6 +111,10 @@ data class AiSceneAdvice(
     val suggestedZoom: Float,
     val recommendedPresetId: String,
     val recommendedSoocId: String,
+    val subjectX: Float = 0.5f,
+    val subjectY: Float = 0.5f,
+    val targetX: Float = 0.333f,
+    val targetY: Float = 0.333f,
     val targetOffsetX: Float = 0f,
     val targetOffsetY: Float = 0f,
     val fromOnlineAi: Boolean = false

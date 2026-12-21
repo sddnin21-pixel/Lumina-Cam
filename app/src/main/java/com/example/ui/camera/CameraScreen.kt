@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +64,9 @@ import com.example.R
 import com.example.camera.AudioLevelMonitor
 import com.example.camera.CameraManager
 import com.example.camera.OrientationAndLevelMonitor
+import com.example.camera.QrCodeActionHandler
 import com.example.camera.RackFocusController
+import com.example.data.model.AiFramingStage
 import com.example.data.model.CameraMode
 import com.example.data.model.GCamPresets
 import com.example.data.model.MainTab
@@ -82,6 +85,7 @@ import com.example.ui.camera.components.HistogramOverlay
 import com.example.ui.camera.components.HorizonLevelOverlay
 import com.example.ui.camera.components.LibPatcherSheet
 import com.example.ui.camera.components.LutSelectorSheet
+import com.example.ui.camera.components.QrDetectionOverlay
 import com.example.ui.camera.components.QuickSettingsSheet
 import com.example.ui.camera.components.SlateEditorDialog
 import com.example.ui.camera.components.SoocEditorSheet
@@ -111,6 +115,11 @@ fun CameraScreen(
     val scope = rememberCoroutineScope()
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val latestState by rememberUpdatedState(state)
+    val needsAiAnalysisRebind = state.currentMode != CameraMode.VIDEO &&
+        !(state.currentMode == CameraMode.PHOTO && state.settings.enableQrScan) &&
+        !(state.currentMode == CameraMode.PRO && state.settings.showHistogram) &&
+        state.aiFraming.stage != AiFramingStage.OFF
 
     val cameraManager = remember(context) { CameraManager(context) }
     var isCameraReady by remember { mutableStateOf(false) }
@@ -236,7 +245,9 @@ fun CameraScreen(
         state.settings.videoQuality,
         state.settings.showHistogram,
         state.settings.enableLivePhoto,
-        state.settings.enableMirrorless
+        state.settings.enableMirrorless,
+        state.settings.enableQrScan,
+        needsAiAnalysisRebind
     ) {
         val surfaceTex = glSurfaceTexture ?: return@LaunchedEffect
         if (!isCameraReady) return@LaunchedEffect
@@ -247,6 +258,24 @@ fun CameraScreen(
             isFrontCamera = state.isFrontCamera,
             settings = state.settings,
             flashMode = state.flashMode,
+            isQrPaused = {
+                val s = latestState
+                s.isCapturing ||
+                    s.countdownRemaining > 0 ||
+                    s.isRecording ||
+                    s.isRecordingLivePhoto ||
+                    s.showQuickSettings ||
+                    s.showConfigSheet ||
+                    s.showLibPatcherSheet ||
+                    s.showLutSheet ||
+                    s.showSoocSheet ||
+                    s.showCinemaAssistSheet ||
+                    s.showSlateDialog ||
+                    s.showAiConfigSheet ||
+                    s.activeTab != MainTab.CAMERA
+            },
+            isAiActive = latestState.aiFraming.stage != AiFramingStage.OFF,
+            onQrDetected = viewModel::onQrDetected,
             onHistogramUpdate = viewModel::updateHistogram
         )
         viewModel.updateCapabilities(
@@ -420,7 +449,6 @@ fun CameraScreen(
             onCycleTimer = viewModel::cycleTimer,
             onToggleLivePhoto = viewModel::toggleLivePhoto,
             onToggleMic = viewModel::toggleMic,
-            onOpenQuickSettings = { viewModel.toggleQuickSettings(true) },
             modifier = Modifier.zIndex(10f)
         )
 
@@ -509,6 +537,7 @@ fun CameraScreen(
                 // Live-only Doka AI Composition Overlay
                 AiCompositionOverlay(
                     state = state.aiFraming,
+                    deviceRotationDeg = state.deviceRotationDeg,
                     onContinueZoom = {
                         val z = state.aiFraming.advice?.suggestedZoom ?: 2f
                         viewModel.setZoomRatio(z)
@@ -518,6 +547,34 @@ fun CameraScreen(
                     onUndoPreset = viewModel::undoAiSuggestedPreset,
                     onDismiss = viewModel::stopAiFraming
                 )
+
+                val showQrOverlay = state.currentMode == CameraMode.PHOTO &&
+                    state.settings.enableQrScan &&
+                    !state.isCapturing &&
+                    state.countdownRemaining == 0 &&
+                    !state.showQuickSettings &&
+                    !state.showConfigSheet &&
+                    !state.showSoocSheet &&
+                    !state.showLibPatcherSheet &&
+                    !state.showLutSheet &&
+                    !state.showCinemaAssistSheet &&
+                    !state.showSlateDialog &&
+                    !state.showAiConfigSheet
+                if (showQrOverlay) {
+                    QrDetectionOverlay(
+                        qr = state.qrDetection,
+                        deviceRotationDeg = state.deviceRotationDeg,
+                        onActionClick = { qr ->
+                            val msg = QrCodeActionHandler.performPrimaryAction(context, qr)
+                            if (msg.isNotBlank()) viewModel.showBanner(msg)
+                        },
+                        onWifiSettingsClick = {
+                            val msg = QrCodeActionHandler.openWifiSettings(context)
+                            if (msg.isNotBlank()) viewModel.showBanner(msg)
+                        },
+                        onDismiss = viewModel::dismissQrDetection
+                    )
+                }
 
                 FocusReticleOverlay(
                     focusState = state.focusReticle,
@@ -629,7 +686,10 @@ fun CameraScreen(
             onOpenSoocEditor = { viewModel.toggleSoocSheet(true) },
             onSelectSoocPreset = viewModel::selectSoocPreset,
             onToggleAiFraming = {
-                viewModel.toggleAiFraming { cb -> cameraManager.captureSmallBitmapForAi(cb) }
+                viewModel.toggleAiFraming(
+                    captureSmallFrame = { cb -> cameraManager.captureSmallBitmapForAi(cb) },
+                    getLiveFrame = { cameraManager.getLatestLiveFrameBitmap(96) }
+                )
             },
             onSelectFilter = viewModel::selectFilter,
             onFilterIntensityChange = {
@@ -686,6 +746,7 @@ fun CameraScreen(
             },
             onSwitchCamera = viewModel::switchCamera,
             onOpenGallery = onOpenGallery,
+            onOpenQuickSettings = { viewModel.toggleQuickSettings(true) },
             modifier = Modifier.zIndex(10f)
         )
     }
@@ -705,7 +766,8 @@ fun CameraScreen(
             onVideoQualityChange = viewModel::setVideoQuality,
             onVideoFpsChange = viewModel::setVideoFps,
             onRawToggle = viewModel::setRawEnabled,
-            onLivePhotoToggle = viewModel::setLivePhotoEnabled
+            onLivePhotoToggle = viewModel::setLivePhotoEnabled,
+            onQrScanToggle = viewModel::setQrScanEnabled
         )
     }
 

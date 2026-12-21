@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.MotionPhotosOff
 import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -99,7 +98,6 @@ fun TopControlBar(
     onCycleTimer: () -> Unit,
     onToggleLivePhoto: () -> Unit,
     onToggleMic: () -> Unit,
-    onOpenQuickSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val animatedRotation by animateFloatAsState(
@@ -124,7 +122,6 @@ fun TopControlBar(
             onToggleShutterDisplayMode = onToggleShutterDisplayMode,
             onCycleFlash = onCycleFlash,
             onToggleMic = onToggleMic,
-            onOpenQuickSettings = onOpenQuickSettings,
             modifier = modifier
         )
         return
@@ -232,18 +229,6 @@ fun TopControlBar(
                         )
                     }
                 }
-
-                IconButton(
-                    onClick = onOpenQuickSettings,
-                    modifier = Modifier.testTag("quick_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = stringResource(R.string.cd_quick_settings),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(21.dp).rotate(animatedRotation)
-                    )
-                }
             }
         }
     }
@@ -265,7 +250,6 @@ private fun CinemaHudTelemetryBar(
     onToggleShutterDisplayMode: () -> Unit,
     onCycleFlash: () -> Unit,
     onToggleMic: () -> Unit,
-    onOpenQuickSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val infinite = rememberInfiniteTransition(label = "cinema_rec_pulse")
@@ -375,14 +359,6 @@ private fun CinemaHudTelemetryBar(
                         imageVector = if (isMicEnabled) Icons.Outlined.Mic else Icons.Outlined.MicOff,
                         contentDescription = stringResource(R.string.cd_mic_toggle),
                         tint = if (isMicEnabled) TextPrimary else RecCrimson,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                IconButton(onClick = onOpenQuickSettings) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = stringResource(R.string.cd_quick_settings),
-                        tint = TextPrimary,
                         modifier = Modifier.size(19.dp)
                     )
                 }

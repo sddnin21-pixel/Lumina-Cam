@@ -79,6 +79,7 @@ fun SettingsScreen(
     onToggleHiRes: (Boolean) -> Unit,
     onToggleRaw: (Boolean) -> Unit,
     onToggleLivePhoto: (Boolean) -> Unit,
+    onToggleQrScan: (Boolean) -> Unit,
     onSelectCodec: (VideoCodecOption) -> Unit,
     onToggleVuMeter: (Boolean) -> Unit,
     onToggleShutterSound: (Boolean) -> Unit,
@@ -246,6 +247,13 @@ fun SettingsScreen(
                     subtitle = "Nhúng video ngắn vào ảnh JPEG chuẩn _MP.jpg (có nút xuất MP4 trong Thư viện)",
                     checked = state.settings.enableLivePhoto,
                     onCheckedChange = onToggleLivePhoto
+                )
+                DividerLine()
+                SettingsToggleRow(
+                    title = androidx.compose.ui.res.stringResource(com.example.R.string.settings_qr_scan),
+                    subtitle = androidx.compose.ui.res.stringResource(com.example.R.string.settings_qr_scan_desc),
+                    checked = state.settings.enableQrScan,
+                    onCheckedChange = onToggleQrScan
                 )
             }
 

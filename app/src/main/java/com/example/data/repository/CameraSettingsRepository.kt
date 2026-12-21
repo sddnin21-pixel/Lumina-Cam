@@ -70,6 +70,7 @@ class CameraSettingsRepository(private val context: Context) {
         val ANAMORPHIC_FACTOR = stringPreferencesKey("anamorphic_factor")
         val SHUTTER_DISPLAY_MODE = stringPreferencesKey("shutter_display_mode")
         val ENABLE_LIVE_PHOTO = booleanPreferencesKey("enable_live_photo")
+        val ENABLE_QR_SCAN = booleanPreferencesKey("enable_qr_scan")
         val ACTIVE_SOOC_ID = stringPreferencesKey("active_sooc_id")
         val SOOC_INTENSITY = floatPreferencesKey("sooc_intensity")
         val SIMULATED_APERTURE = floatPreferencesKey("simulated_aperture")
@@ -140,6 +141,7 @@ class CameraSettingsRepository(private val context: Context) {
                     ShutterDisplayMode.valueOf(prefs[Keys.SHUTTER_DISPLAY_MODE] ?: ShutterDisplayMode.ANGLE.name)
                 }.getOrDefault(ShutterDisplayMode.ANGLE),
                 enableLivePhoto = prefs[Keys.ENABLE_LIVE_PHOTO] ?: false,
+                enableQrScan = prefs[Keys.ENABLE_QR_SCAN] ?: true,
                 activeSoocId = prefs[Keys.ACTIVE_SOOC_ID] ?: "natural",
                 soocIntensity = (prefs[Keys.SOOC_INTENSITY] ?: 1f).coerceIn(0f, 1f),
                 simulatedAperture = (prefs[Keys.SIMULATED_APERTURE] ?: 2.8f).coerceIn(1.4f, 16f),
@@ -249,6 +251,9 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun updateLivePhoto(enabled: Boolean) =
         edit { it[Keys.ENABLE_LIVE_PHOTO] = enabled }
+
+    suspend fun updateQrScanEnabled(enabled: Boolean) =
+        edit { it[Keys.ENABLE_QR_SCAN] = enabled }
 
     suspend fun updateActiveSoocId(id: String) =
         edit { it[Keys.ACTIVE_SOOC_ID] = id }

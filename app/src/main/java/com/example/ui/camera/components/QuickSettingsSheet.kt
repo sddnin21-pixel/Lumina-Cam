@@ -56,7 +56,8 @@ fun QuickSettingsSheet(
     onVideoQualityChange: (VideoQualityOption) -> Unit,
     onVideoFpsChange: (VideoFpsOption) -> Unit,
     onRawToggle: (Boolean) -> Unit,
-    onLivePhotoToggle: (Boolean) -> Unit
+    onLivePhotoToggle: (Boolean) -> Unit,
+    onQrScanToggle: (Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -197,6 +198,12 @@ fun QuickSettingsSheet(
                 subtitle = stringResource(R.string.settings_live_photo_desc),
                 checked = settings.enableLivePhoto,
                 onCheckedChange = onLivePhotoToggle
+            )
+            SettingsSwitchRow(
+                title = stringResource(R.string.settings_qr_scan),
+                subtitle = stringResource(R.string.settings_qr_scan_desc),
+                checked = settings.enableQrScan,
+                onCheckedChange = onQrScanToggle
             )
             SettingsSwitchRow(
                 title = stringResource(R.string.settings_raw),

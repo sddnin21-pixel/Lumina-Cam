@@ -18,6 +18,7 @@ import com.example.data.model.AiConfig
 import com.example.data.model.AiConnectionState
 import com.example.data.model.AiFramingStage
 import com.example.data.model.AiFramingState
+import com.example.data.model.AiUrlValidator
 import com.example.data.model.AnamorphicFactor
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.BokehShape
@@ -39,6 +40,7 @@ import com.example.data.model.MediaItem
 import com.example.data.model.PeakingColor
 import com.example.data.model.ProControlTab
 import com.example.data.model.ProSettings
+import com.example.data.model.QrDetectionState
 import com.example.data.model.RefocusSidecarMeta
 import com.example.data.model.ShutterDisplayMode
 import com.example.data.model.SlateMetadata
@@ -62,9 +64,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.hypot
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -83,7 +88,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var livePhotoJob: Job? = null
     private var bannerJob: Job? = null
     private var reticleClearJob: Job? = null
+    private var qrAutoHideJob: Job? = null
     private var aiFramingJob: Job? = null
+    private var aiSessionToken: Long = 0L
     private var lastAiCallMs: Long = 0L
 
     private class LiveCaptureSession(
@@ -211,6 +218,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectMode(mode: CameraMode) {
         if (_uiState.value.isRecording || _uiState.value.isRecordingLivePhoto) return
+        if (mode != CameraMode.PHOTO) dismissQrDetection()
         _uiState.update {
             it.copy(
                 currentMode = mode,
@@ -493,8 +501,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(rackFocus = it.rackFocus.copy(isPulling = isPulling, activeTarget = target)) }
     }
 
-    // ---- Doka AI Framing (4 stages w/ cooldown & cancellation) ----
-    fun toggleAiFraming(captureSmallFrame: ((Bitmap?) -> Unit) -> Unit) {
+    // ---- Doka AI Framing (4 stages w/ session token, cooldown, live tracking & cancellation) ----
+    fun toggleAiFraming(
+        captureSmallFrame: ((Bitmap?) -> Unit) -> Unit,
+        getLiveFrame: () -> Bitmap? = { null }
+    ) {
         val current = _uiState.value.aiFraming.stage
         if (current != AiFramingStage.OFF) {
             stopAiFraming()
@@ -505,61 +516,145 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             showBanner("Đợi vài giây trước khi phân tích lại bố cục")
             return
         }
-        lastAiCallMs = now
+
+        val token = ++aiSessionToken
         aiFramingJob?.cancel()
         _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.ANALYZING)) }
 
         aiFramingJob = viewModelScope.launch {
-            captureSmallFrame { bmp ->
-                if (bmp == null) {
-                    _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.OFF)) }
-                    showBanner("Chưa lấy được khung hình phân tích")
-                    return@captureSmallFrame
-                }
-                aiFramingJob = viewModelScope.launch {
-                    try {
-                        val state = _uiState.value
-                        val useCloud = state.aiConfig.onlineEnabled &&
-                            (state.aiConfig.connectionState == AiConnectionState.CONNECTED ||
-                                state.aiConfig.connectionState == AiConnectionState.SLOW) &&
-                            state.hasApiKey
-                        val advice = if (useCloud) {
-                            val key = aiSettingsRepo.readApiKey().orEmpty()
-                            aiProvider.analyzeFrame(bmp, state.aiConfig, key)
-                                .getOrElse {
-                                    CompositionAnalyzer.analyzeOffline(bmp, state.rollAngleDeg, state.pitchAngleDeg)
-                                }
-                        } else {
-                            CompositionAnalyzer.analyzeOffline(bmp, state.rollAngleDeg, state.pitchAngleDeg)
-                        }
-                        _uiState.update {
-                            it.copy(
-                                aiFraming = AiFramingState(
-                                    stage = AiFramingStage.GUIDING,
-                                    advice = advice,
-                                    targetOffsetX = advice.targetOffsetX,
-                                    targetOffsetY = advice.targetOffsetY,
-                                    isAligned = false
-                                )
-                            )
-                        }
-                        // Hold Target Ring briefly, then advance to Zoom Lock -> Preset Suggestion
-                        delay(3200L)
-                        _uiState.update { st ->
-                            if (st.aiFraming.stage == AiFramingStage.GUIDING) {
-                                st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.LOCKED_ZOOM))
-                            } else st
-                        }
-                        delay(2600L)
-                        _uiState.update { st ->
-                            if (st.aiFraming.stage == AiFramingStage.LOCKED_ZOOM) {
-                                st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.SUGGESTION))
-                            } else st
-                        }
-                    } finally {
-                        if (!bmp.isRecycled) bmp.recycle()
+            val bmp = suspendCancellableCoroutine<Bitmap?> { cont ->
+                cont.invokeOnCancellation { /* caller frame is checked and recycled below */ }
+                captureSmallFrame { captured ->
+                    if (cont.isActive) {
+                        cont.resume(captured)
+                    } else {
+                        if (captured != null && !captured.isRecycled) captured.recycle()
                     }
                 }
+            }
+
+            if (token != aiSessionToken || _uiState.value.aiFraming.stage != AiFramingStage.ANALYZING) {
+                if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                return@launch
+            }
+
+            if (bmp == null) {
+                _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.OFF)) }
+                showBanner("Chưa lấy được khung hình phân tích")
+                return@launch
+            }
+
+            // Record cooldown only after a frame was captured and analysis truly begins
+            lastAiCallMs = System.currentTimeMillis()
+
+            try {
+                val state = _uiState.value
+                val isLocal = AiUrlValidator.isLocalOrPrivateUrl(state.aiConfig.baseUrl)
+                val hasAuth = state.hasApiKey || state.aiConfig.noKeyRequired || isLocal
+                val useCloud = state.aiConfig.onlineEnabled &&
+                    (state.aiConfig.connectionState == AiConnectionState.CONNECTED ||
+                        state.aiConfig.connectionState == AiConnectionState.SLOW ||
+                        isLocal) &&
+                    hasAuth
+
+                val offlineAdvice = CompositionAnalyzer.analyzeOffline(bmp, state.rollAngleDeg, state.pitchAngleDeg)
+                val advice = if (useCloud) {
+                    val key = aiSettingsRepo.readApiKey().orEmpty()
+                    val cloudResult = aiProvider.analyzeFrame(bmp, state.aiConfig, key)
+                    cloudResult.fold(
+                        onSuccess = { cloud ->
+                            val validIds = (SoocPresets.ALL + state.customSoocRecipes).map { it.id }.toSet()
+                            val normalized = cloud.recommendedSoocId.trim().lowercase()
+                            val finalPreset = if (normalized in validIds) normalized else offlineAdvice.recommendedSoocId
+                            cloud.copy(
+                                recommendedPresetId = finalPreset,
+                                recommendedSoocId = finalPreset
+                            )
+                        },
+                        onFailure = { e ->
+                            if (token == aiSessionToken) {
+                                val reason = e.localizedMessage?.take(48) ?: "không rõ lỗi"
+                                showBanner("AI đám mây lỗi ($reason), đang dùng chế độ offline")
+                            }
+                            offlineAdvice
+                        }
+                    )
+                } else {
+                    offlineAdvice
+                }
+
+                if (token != aiSessionToken || _uiState.value.aiFraming.stage != AiFramingStage.ANALYZING) {
+                    return@launch
+                }
+
+                val initialDist = hypot(advice.targetX - advice.subjectX, advice.targetY - advice.subjectY)
+                val initialAligned = initialDist <= 0.08f && abs(_uiState.value.rollAngleDeg) <= 4.0f
+                _uiState.update { st ->
+                    if (token == aiSessionToken && st.aiFraming.stage == AiFramingStage.ANALYZING) {
+                        st.copy(
+                            aiFraming = AiFramingState(
+                                stage = AiFramingStage.GUIDING,
+                                advice = advice,
+                                subjectX = advice.subjectX,
+                                subjectY = advice.subjectY,
+                                targetX = advice.targetX,
+                                targetY = advice.targetY,
+                                targetOffsetX = advice.targetX - advice.subjectX,
+                                targetOffsetY = advice.targetY - advice.subjectY,
+                                isAligned = initialAligned
+                            )
+                        )
+                    } else st
+                }
+
+                // Live GUIDING subject tracking (~3 fps for ~3.6s) before advancing to LOCKED_ZOOM
+                val guidingStart = System.currentTimeMillis()
+                while (token == aiSessionToken &&
+                    _uiState.value.aiFraming.stage == AiFramingStage.GUIDING &&
+                    System.currentTimeMillis() - guidingStart < 3600L
+                ) {
+                    delay(330L)
+                    if (token != aiSessionToken || _uiState.value.aiFraming.stage != AiFramingStage.GUIDING) break
+                    val liveBmp = getLiveFrame()
+                    if (liveBmp != null) {
+                        val (sx, sy) = try {
+                            CompositionAnalyzer.trackSubjectOffline(liveBmp)
+                        } finally {
+                            if (!liveBmp.isRecycled) liveBmp.recycle()
+                        }
+                        _uiState.update { st ->
+                            if (token == aiSessionToken && st.aiFraming.stage == AiFramingStage.GUIDING) {
+                                val tx = st.aiFraming.targetX
+                                val ty = st.aiFraming.targetY
+                                val dist = hypot(tx - sx, ty - sy)
+                                val aligned = dist <= 0.08f && abs(st.rollAngleDeg) <= 4.0f
+                                st.copy(
+                                    aiFraming = st.aiFraming.copy(
+                                        subjectX = sx,
+                                        subjectY = sy,
+                                        targetOffsetX = tx - sx,
+                                        targetOffsetY = ty - sy,
+                                        isAligned = aligned
+                                    )
+                                )
+                            } else st
+                        }
+                    }
+                }
+
+                _uiState.update { st ->
+                    if (token == aiSessionToken && st.aiFraming.stage == AiFramingStage.GUIDING) {
+                        st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.LOCKED_ZOOM))
+                    } else st
+                }
+                delay(2600L)
+                _uiState.update { st ->
+                    if (token == aiSessionToken && st.aiFraming.stage == AiFramingStage.LOCKED_ZOOM) {
+                        st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.SUGGESTION))
+                    } else st
+                }
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
             }
         }
     }
@@ -591,6 +686,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stopAiFraming() {
+        aiSessionToken++
         aiFramingJob?.cancel()
         aiFramingJob = null
         _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.OFF)) }
@@ -674,7 +770,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun requestGalleryCritique(item: MediaItem) {
         val state = _uiState.value
-        if (!state.aiConfig.onlineEnabled || (!state.hasApiKey && !state.aiConfig.noKeyRequired)) {
+        val hasAuth = state.hasApiKey ||
+            state.aiConfig.noKeyRequired ||
+            AiUrlValidator.isLocalOrPrivateUrl(state.aiConfig.baseUrl)
+        if (!state.aiConfig.onlineEnabled || !hasAuth) {
             showBanner("Hãy cấu hình & bật AI BYOK trong Của tôi trước")
             return
         }
@@ -888,16 +987,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun updateHistogram(bins: List<Float>) = _uiState.update { it.copy(histogramBins = bins) }
     fun updateDeviceRotation(iconDeg: Int) = _uiState.update { it.copy(deviceRotationDeg = iconDeg) }
     fun updateHorizonLevel(rollDeg: Float, pitchDeg: Float, aligned: Boolean) = _uiState.update {
-        val aiAligned = it.aiFraming.stage == AiFramingStage.GUIDING &&
-            abs(rollDeg) <= 3.0f &&
-            abs(it.aiFraming.targetOffsetX) < 0.25f
+        val updatedAi = if (it.aiFraming.stage == AiFramingStage.GUIDING) {
+            val dist = hypot(
+                it.aiFraming.targetX - it.aiFraming.subjectX,
+                it.aiFraming.targetY - it.aiFraming.subjectY
+            )
+            it.aiFraming.copy(isAligned = dist <= 0.08f && abs(rollDeg) <= 4.0f)
+        } else it.aiFraming
         it.copy(
             rollAngleDeg = rollDeg,
             pitchAngleDeg = pitchDeg,
             isLevelAligned = aligned,
-            aiFraming = if (it.aiFraming.stage == AiFramingStage.GUIDING) {
-                it.aiFraming.copy(isAligned = aligned || aiAligned)
-            } else it.aiFraming
+            aiFraming = updatedAi
         )
     }
 
@@ -982,6 +1083,51 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setLivePhotoEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.updateLivePhoto(enabled) }
+    }
+
+    fun setQrScanEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateQrScanEnabled(enabled) }
+        if (!enabled) dismissQrDetection()
+    }
+
+    fun onQrDetected(qr: QrDetectionState?) {
+        val state = _uiState.value
+        if (state.currentMode != CameraMode.PHOTO || !state.settings.enableQrScan) {
+            if (state.qrDetection != null) dismissQrDetection()
+            return
+        }
+        if (qr == null) {
+            if (state.qrDetection != null && qrAutoHideJob?.isActive != true) {
+                qrAutoHideJob = viewModelScope.launch {
+                    delay(2000L)
+                    _uiState.update { it.copy(qrDetection = null) }
+                }
+            }
+            return
+        }
+        qrAutoHideJob?.cancel()
+        qrAutoHideJob = null
+        val prev = state.qrDetection
+        val sameContent = prev != null && prev.rawValue == qr.rawValue
+        val movedLittle = if (prev != null && sameContent) {
+            if (prev.normCenterX != null && qr.normCenterX != null &&
+                prev.normCenterY != null && qr.normCenterY != null
+            ) {
+                abs(prev.normCenterX - qr.normCenterX) < 0.04f &&
+                    abs(prev.normCenterY - qr.normCenterY) < 0.04f
+            } else {
+                prev.normCenterX == qr.normCenterX && prev.normCenterY == qr.normCenterY
+            }
+        } else false
+        if (!sameContent || !movedLittle) {
+            _uiState.update { it.copy(qrDetection = qr) }
+        }
+    }
+
+    fun dismissQrDetection() {
+        qrAutoHideJob?.cancel()
+        qrAutoHideJob = null
+        _uiState.update { it.copy(qrDetection = null) }
     }
 
     fun beginLivePhotoSession(videoFile: File) {
@@ -1220,6 +1366,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         livePhotoJob?.cancel()
         bannerJob?.cancel()
         reticleClearJob?.cancel()
+        qrAutoHideJob?.cancel()
         aiFramingJob?.cancel()
         pendingLiveSession?.let { runCatching { it.videoFile.delete() } }
         pendingLiveSession = null

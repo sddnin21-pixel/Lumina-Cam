@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Range
+import android.util.Size
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -30,6 +31,7 @@ import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -50,6 +52,7 @@ import com.example.data.model.CameraMode
 import com.example.data.model.CameraSettings
 import com.example.data.model.FlashMode
 import com.example.data.model.ProSettings
+import com.example.data.model.QrDetectionState
 import com.example.data.model.SlateMetadata
 import com.example.data.model.VideoQualityOption
 import com.example.data.repository.MediaStoreRepository
@@ -72,6 +75,8 @@ class CameraManager(private val context: Context) {
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
+    private var qrAnalysis: ImageAnalysis? = null
+    private var qrAnalyzer: QrAndFrameAnalyzer? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
     private var activeLivePhotoRecording: Recording? = null
@@ -85,6 +90,7 @@ class CameraManager(private val context: Context) {
             field = value
             imageCapture?.targetRotation = value
             videoCapture?.targetRotation = value
+            qrAnalysis?.targetRotation = value
         }
 
     suspend fun initialize(): Boolean {
@@ -135,6 +141,9 @@ class CameraManager(private val context: Context) {
         isFrontCamera: Boolean,
         settings: CameraSettings,
         flashMode: FlashMode,
+        isQrPaused: () -> Boolean = { false },
+        isAiActive: Boolean = false,
+        onQrDetected: (QrDetectionState?) -> Unit = {},
         onHistogramUpdate: (List<Float>) -> Unit
     ): BindResult {
         val provider = cameraProvider ?: return BindResult(CameraCapabilities(), null, "Camera chưa sẵn sàng")
@@ -282,7 +291,17 @@ class CameraManager(private val context: Context) {
             useCaseGroupBuilder.addUseCase(capture)
         }
 
-        if (mode == CameraMode.PRO && settings.showHistogram) {
+        val wantsHistogram = mode == CameraMode.PRO && settings.showHistogram
+        val wantsQrOrFrameAnalysis = (mode == CameraMode.PHOTO && settings.enableQrScan) ||
+            (mode != CameraMode.VIDEO && !wantsHistogram && isAiActive)
+        var boundQrAnalysis = false
+
+        if (wantsHistogram) {
+            qrAnalysis?.clearAnalyzer()
+            qrAnalysis = null
+            qrAnalyzer?.close()
+            qrAnalyzer = null
+
             val analysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(resolutionSelector)
@@ -295,9 +314,49 @@ class CameraManager(private val context: Context) {
                 }
             imageAnalysis = analysis
             useCaseGroupBuilder.addUseCase(analysis)
+        } else if (wantsQrOrFrameAnalysis) {
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
+            qrAnalysis?.clearAnalyzer()
+            qrAnalyzer?.close()
+
+            val analyzer = QrAndFrameAnalyzer(
+                isQrEnabled = { mode == CameraMode.PHOTO && settings.enableQrScan },
+                isPaused = isQrPaused,
+                isFrontCamera = { isFrontCamera },
+                aspectRatioProvider = { settings.aspectRatio },
+                anamorphicProvider = { settings.anamorphicFactor },
+                onQrDetected = onQrDetected
+            )
+            qrAnalyzer = analyzer
+
+            val lowResSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(640, 480),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                    )
+                )
+                .build()
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(lowResSelector)
+                .setTargetRotation(currentTargetRotation)
+                .build()
+                .also {
+                    it.setAnalyzer(cameraExecutor, analyzer)
+                }
+            qrAnalysis = analysis
+            useCaseGroupBuilder.addUseCase(analysis)
+            boundQrAnalysis = true
         } else {
             imageAnalysis?.clearAnalyzer()
             imageAnalysis = null
+            qrAnalysis?.clearAnalyzer()
+            qrAnalysis = null
+            qrAnalyzer?.close()
+            qrAnalyzer = null
         }
 
         provider.unbindAll()
@@ -317,11 +376,32 @@ class CameraManager(private val context: Context) {
                 }.getOrNull()
             } else null
 
-            groupWithSnapshot ?: provider.bindToLifecycle(
-                lifecycleOwner,
-                targetSelector,
-                useCaseGroupBuilder.build()
-            )
+            groupWithSnapshot ?: try {
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    targetSelector,
+                    useCaseGroupBuilder.build()
+                )
+            } catch (ex: Exception) {
+                // Vendor HDR Extensions commonly reject an extra ImageAnalysis use case.
+                // Retry immediately without qrAnalysis so photo/video capture stays intact.
+                if (boundQrAnalysis) {
+                    qrAnalysis?.clearAnalyzer()
+                    qrAnalysis = null
+                    qrAnalyzer?.close()
+                    qrAnalyzer = null
+                    val retryGroup = UseCaseGroup.Builder().addUseCase(preview)
+                    if (mode == CameraMode.VIDEO && videoCapture != null) {
+                        retryGroup.addUseCase(videoCapture!!)
+                    } else {
+                        retryGroup.addUseCase(capture)
+                        if (boundVideo && videoCapture != null) retryGroup.addUseCase(videoCapture!!)
+                    }
+                    provider.bindToLifecycle(lifecycleOwner, targetSelector, retryGroup.build())
+                } else {
+                    throw ex
+                }
+            }
         } catch (_: Exception) {
             activeBadge = null
             fallbackMsg = if (mode == CameraMode.PHOTO && settings.enableLivePhoto) {
@@ -562,11 +642,30 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    /**
+     * Returns the most recent cached live frame bitmap without triggering shutter or flash.
+     * Used by AI Framing GUIDING live subject tracking.
+     */
+    fun getLatestLiveFrameBitmap(maxDim: Int = 96): Bitmap? =
+        qrAnalyzer?.getLatestBitmap(maxDim = maxDim)
+
+    /**
+     * Captures a small, properly rotated bitmap for AI Framing.
+     * Prefers the cached ImageAnalysis YUV frame (zero shutter sound, zero flash);
+     * falls back to ImageCapture with flash temporarily OFF and applies rotationDegrees.
+     */
     fun captureSmallBitmapForAi(onBitmap: (Bitmap?) -> Unit) {
+        val liveBmp = qrAnalyzer?.getLatestBitmap(maxDim = 640)
+        if (liveBmp != null) {
+            onBitmap(liveBmp)
+            return
+        }
         val capture = imageCapture ?: run {
             onBitmap(null)
             return
         }
+        val previousFlash = capture.flashMode
+        capture.flashMode = ImageCapture.FLASH_MODE_OFF
         capture.takePicture(
             cameraExecutor,
             object : ImageCapture.OnImageCapturedCallback() {
@@ -576,16 +675,25 @@ class CameraManager(private val context: Context) {
                         val bytes = ByteArray(buffer.remaining())
                         buffer.get(bytes)
                         val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                        val raw = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                        if (raw != null) {
+                            QrAndFrameAnalyzer.rotateAndMirrorBitmap(
+                                src = raw,
+                                rotationDegrees = image.imageInfo.rotationDegrees,
+                                mirror = false
+                            )
+                        } else null
                     } catch (_: Exception) {
                         null
                     } finally {
+                        capture.flashMode = previousFlash
                         image.close()
                     }
                     onBitmap(bmp)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
+                    capture.flashMode = previousFlash
                     onBitmap(null)
                 }
             }
@@ -778,6 +886,10 @@ class CameraManager(private val context: Context) {
         runCatching { stopLivePhotoRecording() }
         runCatching { stopRecording() }
         runCatching { imageAnalysis?.clearAnalyzer() }
+        runCatching { qrAnalysis?.clearAnalyzer() }
+        runCatching { qrAnalyzer?.close() }
+        qrAnalysis = null
+        qrAnalyzer = null
         runCatching { previewSurface?.release() }
         previewSurface = null
         runCatching { cameraProvider?.unbindAll() }
