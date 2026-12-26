@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -136,8 +137,9 @@ fun BottomControlDeck(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val isVideo = state.currentMode == CameraMode.VIDEO
-    val isPro = state.currentMode == CameraMode.PRO
+    val isVideo = state.currentMode.isVideoGroup
+    val isVideoPro = state.currentMode == CameraMode.VIDEO_PRO
+    val isPro = state.currentMode.isProControlsEnabled
     val isPortrait = state.currentMode == CameraMode.PORTRAIT
     val aiActive = state.aiFraming.stage != AiFramingStage.OFF
 
@@ -220,8 +222,8 @@ fun BottomControlDeck(
             )
         }
 
-        // Blackmagic Cinema quick strip + Rack Focus A ↔ B in VIDEO mode
-        if (isVideo) {
+        // Blackmagic Cinema quick strip + Rack Focus A ↔ B in VIDEO PRO mode
+        if (isVideoPro) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
@@ -410,6 +412,37 @@ fun BottomControlDeck(
             )
         }
 
+        // Sub-mode segmented toggle: [ Ảnh | Pro ] or [ Video | Video Pro ]
+        AnimatedVisibility(
+            visible = !state.isRecording && (state.currentMode.isPhotoGroup || state.currentMode.isVideoGroup),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            SubModeSegmentedToggle(
+                isVideoGroup = state.currentMode.isVideoGroup,
+                isProActive = state.currentMode.isProControlsEnabled,
+                onSelectStandard = {
+                    val target = if (state.currentMode.isVideoGroup) CameraMode.VIDEO else CameraMode.PHOTO
+                    if (state.currentMode != target) {
+                        if (state.settings.hapticEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelectMode(target)
+                    }
+                },
+                onSelectPro = {
+                    val target = if (state.currentMode.isVideoGroup) CameraMode.VIDEO_PRO else CameraMode.PRO
+                    if (state.currentMode != target) {
+                        if (state.settings.hapticEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelectMode(target)
+                    }
+                },
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
+
         // Mode Carousel
         AnimatedVisibility(
             visible = !state.isRecording,
@@ -569,7 +602,7 @@ fun BottomControlDeck(
             }
         }
 
-        // Bottom pill navigation: Máy ảnh | Thư viện | Của tôi
+        // Bottom pill navigation: Máy ảnh | Thư viện | Cài đặt
         if (!state.isRecording) {
             Spacer(Modifier.height(6.dp))
             MainTabPillBar(
@@ -577,6 +610,80 @@ fun BottomControlDeck(
                 onSelectTab = onSelectMainTab
             )
         }
+    }
+}
+
+@Composable
+private fun SubModeSegmentedToggle(
+    isVideoGroup: Boolean,
+    isProActive: Boolean,
+    onSelectStandard: () -> Unit,
+    onSelectPro: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val standardLabel = if (isVideoGroup) "Video" else "Ảnh"
+    val proLabel = if (isVideoGroup) "Video Pro" else "Pro"
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = GlassSurface,
+        border = BorderStroke(0.6.dp, GlassBorder),
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(3.dp)
+        ) {
+            SubModePillOption(
+                label = standardLabel,
+                selected = !isProActive,
+                onClick = onSelectStandard,
+                tag = if (isVideoGroup) "submode_video_standard" else "submode_photo_standard"
+            )
+            SubModePillOption(
+                label = proLabel,
+                selected = isProActive,
+                onClick = onSelectPro,
+                tag = if (isVideoGroup) "submode_video_pro" else "submode_photo_pro"
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubModePillOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    tag: String
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) CinemaAmber else Color.Transparent,
+        animationSpec = tween(180),
+        label = "submode_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Color.Black else TextPrimary.copy(alpha = 0.78f),
+        animationSpec = tween(180),
+        label = "submode_text"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 5.dp)
+            .testTag(tag)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 

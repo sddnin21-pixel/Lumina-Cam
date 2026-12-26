@@ -69,6 +69,22 @@ data class LibPatcherParams(
     }
 
     companion object {
+        val NEUTRAL = LibPatcherParams(
+            contrast = 0f,
+            shadowLift = 0f,
+            highlightRolloff = 0f,
+            saturation = 0f,
+            vibrance = 0f,
+            temperatureBias = 0f,
+            tintBias = 0f,
+            sharpness = 0f,
+            vignette = 0f,
+            filmGrain = 0f,
+            skinToneWarmth = 0f,
+            skinToneProtection = 0f,
+            hdrFrameCount = 1
+        )
+
         fun fromJson(obj: JSONObject?): LibPatcherParams {
             if (obj == null) return LibPatcherParams()
             val grainVal = if (obj.has("grain")) obj.optDouble("grain", 0.0) else obj.optDouble("filmGrain", 0.0)
@@ -279,11 +295,30 @@ object GCamPresets {
         )
     )
 
+    const val STOCK_ID = "stock_original"
+
+    val STOCK_ORIGINAL = GCamConfigProfile(
+        id = STOCK_ID,
+        name = "Gốc (Chưa chỉnh)",
+        subtitle = "Trung tính 0% — không áp màu, không sharpen/grain/vignette",
+        description = "Chế độ nguyên bản như chưa can thiệp preset hay Lib Patcher.",
+        accentColor = Color(0xFFB0B5BD),
+        warmTint = 0f,
+        linkedFilterId = "original",
+        linkedSoocId = "natural",
+        linkedLutId = BuiltInLuts.ID_NONE,
+        lutIntensity = 1f,
+        libPatcher = LibPatcherParams.NEUTRAL
+    )
+
     fun findById(
         id: String,
         customProfiles: List<GCamConfigProfile> = emptyList(),
         builtInOverrides: List<GCamConfigProfile> = ALL
-    ): GCamConfigProfile = (builtInOverrides + customProfiles).firstOrNull { it.id == id }
-        ?: builtInOverrides.firstOrNull()
-        ?: ALL.first()
+    ): GCamConfigProfile {
+        if (id == STOCK_ID) return STOCK_ORIGINAL
+        return (builtInOverrides + customProfiles).firstOrNull { it.id == id }
+            ?: builtInOverrides.firstOrNull()
+            ?: ALL.first()
+    }
 }

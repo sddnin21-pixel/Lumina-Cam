@@ -90,7 +90,6 @@ import com.example.ui.camera.components.HorizonLevelOverlay
 import com.example.ui.camera.components.LibPatcherSheet
 import com.example.ui.camera.components.LutSelectorSheet
 import com.example.ui.camera.components.QrDetectionOverlay
-import com.example.ui.camera.components.QuickSettingsSheet
 import com.example.ui.camera.components.SlateEditorDialog
 import com.example.ui.camera.components.SoocEditorSheet
 import com.example.ui.camera.components.TopControlBar
@@ -122,7 +121,7 @@ fun CameraScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val latestState by rememberUpdatedState(state)
-    val needsAiAnalysisRebind = state.currentMode != CameraMode.VIDEO &&
+    val needsAiAnalysisRebind = !state.currentMode.isVideoGroup &&
         !(state.currentMode == CameraMode.PHOTO && state.settings.enableQrScan) &&
         !(state.currentMode == CameraMode.PRO && state.settings.showHistogram) &&
         state.aiFraming.stage != AiFramingStage.OFF
@@ -211,7 +210,7 @@ fun CameraScreen(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (state.currentMode == CameraMode.VIDEO && state.isMicEnabled && state.settings.showVuMeter && hasAudio && !state.isRecording) {
+        if (state.currentMode.isVideoGroup && state.isMicEnabled && state.settings.showVuMeter && hasAudio && !state.isRecording) {
             audioMonitor.start()
         } else {
             audioMonitor.stop()
@@ -376,7 +375,7 @@ fun CameraScreen(
 
     LaunchedEffect(state.proSettings, state.currentMode, isCameraReady) {
         if (!isCameraReady) return@LaunchedEffect
-        if (state.currentMode == CameraMode.PRO) {
+        if (state.currentMode.isProControlsEnabled) {
             cameraManager.applyProSettings(state.proSettings)
         } else {
             cameraManager.setExposureCompensation(state.proSettings.evIndex)
@@ -384,7 +383,7 @@ fun CameraScreen(
     }
 
     val performShutterAction: () -> Unit = {
-        if (state.currentMode == CameraMode.VIDEO) {
+        if (state.currentMode.isVideoGroup) {
             if (state.isRecording) {
                 cameraManager.stopRecording()
             } else {
@@ -479,7 +478,7 @@ fun CameraScreen(
             activeBadge = state.activeExtensionBadge,
             isRecording = state.isRecording,
             recordingDurationSec = state.recordingDurationSec,
-            isVideoMode = state.currentMode == CameraMode.VIDEO,
+            isVideoMode = state.currentMode.isVideoGroup,
             isPhotoMode = state.currentMode == CameraMode.PHOTO,
             livePhotoEnabled = state.settings.enableLivePhoto,
             isMicEnabled = state.isMicEnabled,
@@ -634,7 +633,7 @@ fun CameraScreen(
                     onShadowDrag = viewModel::dragFocusShadows
                 )
 
-                if (state.currentMode != CameraMode.VIDEO) {
+                if (!state.currentMode.isVideoGroup) {
                     GCamFloatingControls(
                         hdrMode = state.settings.hdrMode,
                         whiteBalance = state.proSettings.whiteBalance,
@@ -650,7 +649,7 @@ fun CameraScreen(
                     )
                 }
 
-                if (state.currentMode == CameraMode.VIDEO && state.settings.showVuMeter) {
+                if (state.currentMode.isVideoGroup && state.settings.showVuMeter) {
                     AudioVuMeter(
                         leftDb = state.audioLeftDb,
                         rightDb = state.audioRightDb,
@@ -662,7 +661,7 @@ fun CameraScreen(
                     )
                 }
 
-                if (state.currentMode == CameraMode.VIDEO && state.settings.waveformEnabled) {
+                if (state.currentMode.isVideoGroup && state.settings.waveformEnabled) {
                     WaveformOverlay(
                         waveformData = state.waveformData,
                         modifier = Modifier
@@ -675,7 +674,7 @@ fun CameraScreen(
                 val demandingVideo = state.settings.videoQuality == VideoQualityOption.UHD_4K &&
                     state.settings.videoFps == VideoFpsOption.FPS_60 ||
                     state.settings.videoFps == VideoFpsOption.FPS_120
-                if (state.currentMode == CameraMode.VIDEO && thermalWarn != null && (thermalWarn.severity >= 2 || demandingVideo)) {
+                if (state.currentMode.isVideoGroup && thermalWarn != null && (thermalWarn.severity >= 2 || demandingVideo)) {
                     Surface(
                         color = GlassSurface.copy(alpha = 0.9f),
                         shape = RoundedCornerShape(99.dp),
@@ -759,7 +758,7 @@ fun CameraScreen(
             state = state,
             onSelectMode = { mode ->
                 viewModel.selectMode(mode)
-                if (mode == CameraMode.VIDEO) {
+                if (mode.isVideoGroup) {
                     val hasAudio = ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.RECORD_AUDIO
@@ -836,34 +835,12 @@ fun CameraScreen(
             },
             onSwitchCamera = viewModel::switchCamera,
             onOpenGallery = onOpenGallery,
-            onOpenQuickSettings = { viewModel.toggleQuickSettings(true) },
+            onOpenQuickSettings = { onSelectMainTab(MainTab.SETTINGS) },
             modifier = Modifier.zIndex(10f)
         )
     }
 
     // Sheets & Dialogs
-    if (state.showQuickSettings) {
-        QuickSettingsSheet(
-            settings = state.settings,
-            capabilities = state.capabilities,
-            onDismiss = { viewModel.toggleQuickSettings(false) },
-            onGridChange = viewModel::setGridMode,
-            onHorizonToggle = viewModel::setHorizonEnabled,
-            onWatermarkToggle = viewModel::setWatermarkEnabled,
-            onHistogramToggle = viewModel::setHistogramEnabled,
-            onShutterSoundToggle = viewModel::setShutterSoundEnabled,
-            onMirrorSelfieToggle = viewModel::setMirrorSelfieEnabled,
-            onVideoQualityChange = viewModel::setVideoQuality,
-            onVideoFpsChange = viewModel::setVideoFps,
-            onRawToggle = viewModel::setRawEnabled,
-            onLivePhotoToggle = viewModel::setLivePhotoEnabled,
-            onQrScanToggle = viewModel::setQrScanEnabled,
-            onQrAutoZoomToggle = viewModel::setQrAutoZoomEnabled,
-            onAstroModeToggle = viewModel::setAstroModeEnabled,
-            onPhysicalLensSelect = viewModel::setSelectedPhysicalLensId
-        )
-    }
-
     if (state.showConfigSheet) {
         ConfigProfileSheet(
             activeProfileId = state.settings.activeProfileId,
@@ -879,6 +856,7 @@ fun CameraScreen(
             onExportJson = { exportJsonLauncher.launch("lumina_config_${activeProfile.id}.json") },
             onWatermarkStyleChange = viewModel::setWatermarkStyle,
             onCustomDeviceLabelChange = viewModel::setCustomDeviceLabel,
+            onResetToOriginal = viewModel::resetConfigToOriginal,
             onDismiss = { viewModel.toggleConfigSheet(false) }
         )
     }
@@ -900,6 +878,7 @@ fun CameraScreen(
             onSelectLut = viewModel::selectLut,
             onIntensityChange = viewModel::setLutIntensity,
             onImportCubeLut = { importCubeLauncher.launch(arrayOf("*/*")) },
+            onResetToOriginal = viewModel::resetLutToOriginal,
             onDismiss = { viewModel.toggleLutSheet(false) }
         )
     }
@@ -914,6 +893,7 @@ fun CameraScreen(
             onIntensityChange = viewModel::updateSoocIntensity,
             onParamsChange = viewModel::updateSoocParams,
             onSaveRecipe = viewModel::saveCustomSoocRecipe,
+            onResetToOriginal = viewModel::resetSoocToOriginal,
             onDismiss = { viewModel.toggleSoocSheet(false) }
         )
     }

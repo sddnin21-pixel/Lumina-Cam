@@ -78,6 +78,7 @@ fun SoocEditorSheet(
     onParamsChange: (SoocParams) -> Unit,
     onSaveRecipe: (name: String) -> Unit,
     onApplyToGalleryPhoto: (() -> Unit)? = null,
+    onResetToOriginal: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -118,6 +119,24 @@ fun SoocEditorSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = Color.Transparent,
+                        shape = RoundedCornerShape(99.dp),
+                        border = androidx.compose.foundation.BorderStroke(0.7.dp, CinemaAmber.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .clickable { onResetToOriginal() }
+                            .padding(end = 2.dp)
+                            .testTag("sooc_reset_original_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Outlined.RestartAlt, contentDescription = "Về gốc", tint = CinemaAmber, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Về gốc", color = CinemaAmber, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     IconButton(onClick = { showSaveDialog = !showSaveDialog }) {
                         Icon(Icons.Outlined.BookmarkAdd, contentDescription = "Lưu công thức", tint = CinemaAmber)
                     }

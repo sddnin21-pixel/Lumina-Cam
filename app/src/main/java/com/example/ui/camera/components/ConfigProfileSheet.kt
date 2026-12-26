@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -30,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -64,10 +66,11 @@ fun ConfigProfileSheet(
     onExportJson: () -> Unit,
     onWatermarkStyleChange: (WatermarkStyle) -> Unit,
     onCustomDeviceLabelChange: (String) -> Unit,
+    onResetToOriginal: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val allProfiles = GCamPresets.ALL + customProfiles
+    val allProfiles = listOf(GCamPresets.STOCK_ORIGINAL) + GCamPresets.ALL + customProfiles
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -83,12 +86,28 @@ fun ConfigProfileSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
-            Text(
-                text = stringResource(R.string.gcam_config_title),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
-            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.gcam_config_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                OutlinedButton(
+                    onClick = onResetToOriginal,
+                    border = BorderStroke(0.7.dp, if (activeProfileId == GCamPresets.STOCK_ID) GlassBorder else CinemaAmber.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(99.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Outlined.RestartAlt, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Về gốc", color = CinemaAmber, fontSize = 11.5.sp)
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             // Import / Export JSON actions

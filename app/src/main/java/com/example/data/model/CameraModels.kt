@@ -8,7 +8,7 @@ import com.example.R
 enum class MainTab(val label: String) {
     CAMERA("Máy ảnh"),
     GALLERY("Thư viện"),
-    SETTINGS("Của tôi")
+    SETTINGS("Cài đặt")
 }
 
 enum class CameraMode(@StringRes val labelRes: Int) {
@@ -16,7 +16,21 @@ enum class CameraMode(@StringRes val labelRes: Int) {
     PHOTO(R.string.mode_photo),
     PORTRAIT(R.string.mode_portrait),
     VIDEO(R.string.mode_video),
-    NIGHT(R.string.mode_night)
+    VIDEO_PRO(R.string.mode_video_pro),
+    NIGHT(R.string.mode_night);
+
+    val isVideoGroup: Boolean
+        get() = this == VIDEO || this == VIDEO_PRO
+
+    val isPhotoGroup: Boolean
+        get() = this == PHOTO || this == PRO
+
+    val isProControlsEnabled: Boolean
+        get() = this == PRO || this == VIDEO_PRO
+
+    companion object {
+        val CAROUSEL_MODES: List<CameraMode> = listOf(PHOTO, PORTRAIT, VIDEO, NIGHT)
+    }
 }
 
 enum class FlashMode {

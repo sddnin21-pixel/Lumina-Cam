@@ -544,6 +544,7 @@ fun GalleryViewerScreen(
                 onIntensityChange = viewModel::updateSoocIntensity,
                 onParamsChange = viewModel::updateSoocParams,
                 onSaveRecipe = viewModel::saveCustomSoocRecipe,
+                onResetToOriginal = viewModel::resetSoocToOriginal,
                 onApplyToGalleryPhoto = {
                     showSoocSheet = false
                     viewModel.applySoocToGalleryPhoto(activeItem)

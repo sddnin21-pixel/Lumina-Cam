@@ -206,7 +206,7 @@ class CameraManager(private val context: Context) {
             } else {
                 resolvedBaseSelector
             }
-            CameraMode.PRO, CameraMode.VIDEO -> {
+            CameraMode.PRO, CameraMode.VIDEO, CameraMode.VIDEO_PRO -> {
                 val physicalId = settings.selectedPhysicalLensId
                 if (!physicalId.isNullOrBlank() && !isFrontCamera) {
                     CameraSelector.Builder()
@@ -275,7 +275,7 @@ class CameraManager(private val context: Context) {
         var boundVideo = false
 
         var boundVideoEffect = false
-        if (mode == CameraMode.VIDEO) {
+        if (mode.isVideoGroup) {
             val preferredQuality = if (settings.videoQuality == VideoQualityOption.UHD_4K) {
                 Quality.UHD
             } else {
@@ -348,9 +348,9 @@ class CameraManager(private val context: Context) {
         }
 
         val wantsHistogram = (mode == CameraMode.PRO && settings.showHistogram) ||
-            (mode == CameraMode.VIDEO && settings.waveformEnabled)
+            (mode.isVideoGroup && settings.waveformEnabled)
         val wantsQrOrFrameAnalysis = (mode == CameraMode.PHOTO && settings.enableQrScan) ||
-            (mode != CameraMode.VIDEO && !wantsHistogram && isAiActive)
+            (!mode.isVideoGroup && !wantsHistogram && isAiActive)
         var boundQrAnalysis = false
 
         if (wantsHistogram) {
@@ -368,7 +368,7 @@ class CameraManager(private val context: Context) {
                         cameraExecutor,
                         HistogramAnalyzer(
                             onHistogramReady = onHistogramUpdate,
-                            onWaveformReady = if (mode == CameraMode.VIDEO && settings.waveformEnabled) onWaveformUpdate else null
+                            onWaveformReady = if (mode.isVideoGroup && settings.waveformEnabled) onWaveformUpdate else null
                         )
                     )
                 }
@@ -422,7 +422,7 @@ class CameraManager(private val context: Context) {
         provider.unbindAll()
 
         val boundCamera = try {
-            val groupWithSnapshot = if (boundVideo && mode == CameraMode.VIDEO && !boundVideoEffect && !wantsHistogram) {
+            val groupWithSnapshot = if (boundVideo && mode.isVideoGroup && !boundVideoEffect && !wantsHistogram) {
                 runCatching {
                     provider.bindToLifecycle(
                         lifecycleOwner,
@@ -453,7 +453,7 @@ class CameraManager(private val context: Context) {
                     qrAnalyzer?.close()
                     qrAnalyzer = null
                     val retryGroup = UseCaseGroup.Builder().addUseCase(preview)
-                    if (mode == CameraMode.VIDEO && videoCapture != null) {
+                    if (mode.isVideoGroup && videoCapture != null) {
                         retryGroup.addUseCase(videoCapture!!)
                     } else {
                         retryGroup.addUseCase(capture)
@@ -475,7 +475,7 @@ class CameraManager(private val context: Context) {
             runCatching {
                 provider.unbindAll()
                 val simpleGroup = UseCaseGroup.Builder().addUseCase(preview)
-                if (mode == CameraMode.VIDEO && videoCapture != null) {
+                if (mode.isVideoGroup && videoCapture != null) {
                     simpleGroup.addUseCase(videoCapture!!)
                 } else {
                     simpleGroup.addUseCase(capture)

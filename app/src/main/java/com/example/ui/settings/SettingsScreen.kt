@@ -3,6 +3,7 @@ package com.example.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +28,10 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
@@ -41,6 +44,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,15 +57,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.camera.AppCrashLogger
 import com.example.data.model.AiConnectionState
+import com.example.data.model.BuiltInLuts
 import com.example.data.model.CameraUiState
+import com.example.data.model.GCamPresets
+import com.example.data.model.GridMode
 import com.example.data.model.MainTab
 import com.example.data.model.VideoCodecOption
+import com.example.data.model.VideoFpsOption
+import com.example.data.model.VideoQualityOption
 import com.example.data.model.WatermarkFrameMode
 import com.example.ui.theme.CarbonMatte
 import com.example.ui.theme.CinemaAmber
@@ -102,6 +112,18 @@ fun SettingsScreen(
     onOpenConfigs: () -> Unit,
     onOpenLuts: () -> Unit,
     onOpenSooc: () -> Unit,
+    onResetConfigToOriginal: () -> Unit = {},
+    onResetLutToOriginal: () -> Unit = {},
+    onResetSoocToOriginal: () -> Unit = {},
+    onResetAllLooksToOriginal: () -> Unit = {},
+    onGridChange: (GridMode) -> Unit = {},
+    onToggleHorizon: (Boolean) -> Unit = {},
+    onToggleHistogram: (Boolean) -> Unit = {},
+    onToggleWatermark: (Boolean) -> Unit = {},
+    onVideoQualityChange: (VideoQualityOption) -> Unit = {},
+    onVideoFpsChange: (VideoFpsOption) -> Unit = {},
+    onPhysicalLensSelect: (String?) -> Unit = {},
+    onToggleAstroMode: (Boolean) -> Unit = {},
     onClearCache: () -> Unit,
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {}
@@ -127,13 +149,13 @@ fun SettingsScreen(
         ) {
             Column {
                 Text(
-                    text = "Lumina Cam",
+                    text = "Cài đặt",
                     color = InkPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Cài đặt chuyên nghiệp & AI cá nhân",
+                    text = "Lumina Cam · Hợp nhất cài đặt nhanh & chuyên nghiệp",
                     color = InkSecondary,
                     fontSize = 12.sp
                 )
@@ -162,6 +184,67 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Group 0: Khung ngắm & Chụp nhanh (hợp nhất từ Cài đặt nhanh)
+            SettingsGroup(title = "KHUNG NGẮM & CHỤP NHANH", icon = Icons.Outlined.GridOn) {
+                Text("Lưới bố cục", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    GridMode.entries.forEach { mode ->
+                        val active = state.settings.gridMode == mode
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.6.dp, if (active) CinemaAmber else GlassBorder, RoundedCornerShape(8.dp))
+                                .background(if (active) CinemaAmber.copy(alpha = 0.2f) else Color.Transparent)
+                                .clickable { onGridChange(mode) }
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(mode.labelRes),
+                                color = if (active) CinemaAmber else InkSecondary,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                DividerLine()
+                SettingsToggleRow(
+                    title = stringResource(com.example.R.string.settings_horizon),
+                    subtitle = "Hiển thị đường cân bằng ngang trên khung ngắm",
+                    checked = state.settings.showHorizonLevel,
+                    onCheckedChange = onToggleHorizon
+                )
+                DividerLine()
+                SettingsToggleRow(
+                    title = stringResource(com.example.R.string.settings_histogram),
+                    subtitle = "Biểu đồ độ sáng thời gian thực ở chế độ Pro",
+                    checked = state.settings.showHistogram,
+                    onCheckedChange = onToggleHistogram
+                )
+                DividerLine()
+                SettingsToggleRow(
+                    title = stringResource(com.example.R.string.settings_watermark),
+                    subtitle = "Đóng khung ảnh kèm thông số EXIF",
+                    checked = state.settings.enableWatermark,
+                    onCheckedChange = onToggleWatermark
+                )
+                DividerLine()
+                SettingsToggleRow(
+                    title = "Chế độ Thiên văn (Astro)",
+                    subtitle = "Ưu tiên xếp chồng nhiều khung & căn chỉnh thay vì Night Extension mặc định",
+                    checked = state.settings.enableAstroMode,
+                    onCheckedChange = onToggleAstroMode
+                )
+            }
+
             // Group 1: AI cá nhân BYOK
             SettingsGroup(title = "TRỢ LÝ AI CÁ NHÂN (BYOK)", icon = Icons.Outlined.AutoAwesome) {
                 val aiCfg = state.aiConfig
@@ -282,10 +365,79 @@ fun SettingsScreen(
                     enabled = state.settings.enableQrScan,
                     onCheckedChange = onToggleQrAutoZoom
                 )
+                if (state.capabilities.physicalLensIds.size > 1) {
+                    DividerLine()
+                    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                        Text("Ống kính vật lý (Lens ID)", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        ) {
+                            val autoActive = state.settings.selectedPhysicalLensId == null
+                            SettingsChip(
+                                label = "Tự động",
+                                active = autoActive,
+                                onClick = { onPhysicalLensSelect(null) }
+                            )
+                            state.capabilities.physicalLensIds.forEach { lens ->
+                                SettingsChip(
+                                    label = lens.label,
+                                    active = state.settings.selectedPhysicalLensId == lens.cameraId,
+                                    onClick = { onPhysicalLensSelect(lens.cameraId) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Group 3: Video & Cinema Rig
             SettingsGroup(title = "VIDEO & CINEMA RIG", icon = Icons.Outlined.Videocam) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Chất lượng video", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingsChip(
+                            label = VideoQualityOption.FHD_1080P.label,
+                            active = state.settings.videoQuality == VideoQualityOption.FHD_1080P,
+                            onClick = { onVideoQualityChange(VideoQualityOption.FHD_1080P) }
+                        )
+                        SettingsChip(
+                            label = if (state.capabilities.supports4k) "4K UHD" else "4K (N/A)",
+                            active = state.settings.videoQuality == VideoQualityOption.UHD_4K && state.capabilities.supports4k,
+                            enabled = state.capabilities.supports4k,
+                            onClick = { onVideoQualityChange(VideoQualityOption.UHD_4K) }
+                        )
+                    }
+                }
+                DividerLine()
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text("Tốc độ khung hình (FPS)", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
+                        VideoFpsOption.entries.forEach { fps ->
+                            val supported = when (fps) {
+                                VideoFpsOption.FPS_60 -> state.capabilities.supports60fps
+                                VideoFpsOption.FPS_120 -> state.capabilities.supports120fps
+                                else -> true
+                            }
+                            SettingsChip(
+                                label = if (supported) fps.label else "${fps.fps} (N/A)",
+                                active = state.settings.videoFps == fps && supported,
+                                enabled = supported,
+                                onClick = { onVideoFpsChange(fps) }
+                            )
+                        }
+                    }
+                }
+                DividerLine()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -329,23 +481,59 @@ fun SettingsScreen(
 
             // Group 4: Preset / Recipes / LUTs & Cache
             SettingsGroup(title = "MÀU SẮC, PRESET & BỘ NHỚ ĐỆM", icon = Icons.Outlined.Palette) {
-                SettingsActionRow(
+                SettingsActionWithResetRow(
                     title = "GCam Config JSON (10 preset có sẵn)",
-                    subtitle = "Đang dùng: ${state.settings.activeProfileId}",
-                    onClick = onOpenConfigs
+                    subtitle = if (state.settings.activeProfileId == GCamPresets.STOCK_ID) {
+                        "Đang ở chế độ gốc (chưa chỉnh)"
+                    } else "Đang dùng: ${state.settings.activeProfileId}",
+                    isOriginal = state.settings.activeProfileId == GCamPresets.STOCK_ID,
+                    onClick = onOpenConfigs,
+                    onReset = onResetConfigToOriginal,
+                    resetTag = "settings_reset_config_button"
                 )
                 DividerLine()
-                SettingsActionRow(
+                SettingsActionWithResetRow(
                     title = "Thư viện Cinema 3D LUT (.cube)",
-                    subtitle = "${state.customLuts.size} LUT nhập ngoài · 8 LUT gốc",
-                    onClick = onOpenLuts
+                    subtitle = if (state.settings.activeLutId == BuiltInLuts.ID_NONE) {
+                        "Đang tắt LUT (màu gốc) · ${state.customLuts.size} LUT nhập ngoài"
+                    } else "Đang dùng: ${state.settings.activeLutId} · ${state.customLuts.size} LUT ngoài",
+                    isOriginal = state.settings.activeLutId == BuiltInLuts.ID_NONE,
+                    onClick = onOpenLuts,
+                    onReset = onResetLutToOriginal,
+                    resetTag = "settings_reset_lut_button"
                 )
                 DividerLine()
-                SettingsActionRow(
+                val isSoocOriginal = state.settings.activeSoocId == "natural" && state.settings.soocIntensity <= 0.01f
+                SettingsActionWithResetRow(
                     title = "Công thức SOOC & 8 kênh HSL",
-                    subtitle = "${state.customSoocRecipes.size} công thức tự lưu",
-                    onClick = onOpenSooc
+                    subtitle = if (isSoocOriginal) {
+                        "Đang ở chế độ gốc (chưa chỉnh) · ${state.customSoocRecipes.size} tự lưu"
+                    } else "Đang dùng: ${state.settings.activeSoocId} · ${state.customSoocRecipes.size} tự lưu",
+                    isOriginal = isSoocOriginal,
+                    onClick = onOpenSooc,
+                    onReset = onResetSoocToOriginal,
+                    resetTag = "settings_reset_sooc_button"
                 )
+                DividerLine()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onResetAllLooksToOriginal() }
+                        .padding(vertical = 10.dp)
+                        .testTag("settings_reset_all_looks_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Đưa toàn bộ màu về chế độ gốc", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("Tắt Config/Lib Patcher, 3D LUT và SOOC/HSL như chưa đụng chạm", color = InkSecondary, fontSize = 11.sp)
+                        }
+                    }
+                    Text("Về gốc", color = CinemaAmber, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
                 DividerLine()
                 val cacheMb = state.cacheSizeBytes / (1024.0 * 1024.0)
                 Row(
@@ -661,6 +849,82 @@ private fun SettingsActionRow(
             Text(subtitle, color = InkSecondary, fontSize = 11.sp)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = InkSecondary)
+    }
+}
+
+@Composable
+private fun SettingsActionWithResetRow(
+    title: String,
+    subtitle: String,
+    isOriginal: Boolean,
+    onClick: () -> Unit,
+    onReset: () -> Unit,
+    resetTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = InkSecondary, fontSize = 11.sp)
+        }
+        Surface(
+            color = if (isOriginal) Color.Transparent else CinemaAmber.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(99.dp),
+            border = androidx.compose.foundation.BorderStroke(
+                0.6.dp,
+                if (isOriginal) GlassBorder else CinemaAmber.copy(alpha = 0.7f)
+            ),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onReset)
+                .testTag(resetTag)
+        ) {
+            Text(
+                text = if (isOriginal) "Gốc" else "Về gốc",
+                color = if (isOriginal) InkSecondary else CinemaAmber,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+            )
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = InkSecondary)
+    }
+}
+
+@Composable
+private fun SettingsChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .border(0.6.dp, if (active) CinemaAmber else GlassBorder, RoundedCornerShape(8.dp))
+            .background(if (active) CinemaAmber.copy(alpha = 0.2f) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = when {
+                !enabled -> InkSecondary.copy(alpha = 0.45f)
+                active -> CinemaAmber
+                else -> InkSecondary
+            },
+            fontSize = 10.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 

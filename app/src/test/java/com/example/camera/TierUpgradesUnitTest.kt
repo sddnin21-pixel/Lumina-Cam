@@ -1,7 +1,10 @@
 package com.example.camera
 
+import com.example.data.model.CameraMode
 import com.example.data.model.GCamConfigProfile
+import com.example.data.model.GCamPresets
 import com.example.data.model.LibPatcherParams
+import com.example.data.model.MainTab
 import com.example.data.model.SlateMetadata
 import com.example.data.model.VideoBitrateOption
 import com.example.data.model.VideoCodecOption
@@ -9,6 +12,7 @@ import com.example.data.model.VideoDynamicRangeOption
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoRigPreset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -122,5 +126,35 @@ class TierUpgradesUnitTest {
         val lowBat = ThermalBatteryMonitor.evaluateWarning(thermalStatus = 0, batteryPercent = 12, batteryTempC = 33f)
         assertNotNull(lowBat)
         assertEquals(1, lowBat!!.severity)
+    }
+
+    @Test
+    fun cameraMode_unifiedGroupsAndCarousel_areConsistent() {
+        assertEquals(
+            listOf(CameraMode.PHOTO, CameraMode.PORTRAIT, CameraMode.VIDEO, CameraMode.NIGHT),
+            CameraMode.CAROUSEL_MODES
+        )
+        assertTrue(CameraMode.PHOTO.isPhotoGroup)
+        assertTrue(CameraMode.PRO.isPhotoGroup)
+        assertFalse(CameraMode.PORTRAIT.isPhotoGroup)
+        assertTrue(CameraMode.VIDEO.isVideoGroup)
+        assertTrue(CameraMode.VIDEO_PRO.isVideoGroup)
+        assertFalse(CameraMode.NIGHT.isVideoGroup)
+        assertTrue(CameraMode.PRO.isProControlsEnabled)
+        assertTrue(CameraMode.VIDEO_PRO.isProControlsEnabled)
+        assertFalse(CameraMode.PHOTO.isProControlsEnabled)
+        assertFalse(CameraMode.VIDEO.isProControlsEnabled)
+        assertEquals("Cài đặt", MainTab.SETTINGS.label)
+    }
+
+    @Test
+    fun stockPresetAndNeutralLibPatcher_haveCleanDefaults() {
+        val stock = GCamPresets.findById(GCamPresets.STOCK_ID, emptyList(), GCamPresets.ALL)
+        assertEquals(GCamPresets.STOCK_ID, stock.id)
+        assertEquals(LibPatcherParams.NEUTRAL, stock.libPatcher)
+        assertEquals(1, LibPatcherParams.NEUTRAL.hdrFrameCount)
+        assertEquals(0f, LibPatcherParams.NEUTRAL.saturation, 0.001f)
+        assertEquals(0f, LibPatcherParams.NEUTRAL.sharpness, 0.001f)
+        assertEquals(10, GCamPresets.ALL.size)
     }
 }

@@ -50,8 +50,12 @@ fun ModeCarousel(
             .horizontalScroll(scrollState)
             .padding(horizontal = 12.dp, vertical = 2.dp)
     ) {
-        CameraMode.entries.forEach { mode ->
-            val isSelected = mode == selectedMode
+        CameraMode.CAROUSEL_MODES.forEach { mode ->
+            val isSelected = when (mode) {
+                CameraMode.PHOTO -> selectedMode.isPhotoGroup
+                CameraMode.VIDEO -> selectedMode.isVideoGroup
+                else -> mode == selectedMode
+            }
             val color by animateColorAsState(
                 targetValue = if (isSelected) AmberGold else TextSecondary,
                 label = "mode_color"

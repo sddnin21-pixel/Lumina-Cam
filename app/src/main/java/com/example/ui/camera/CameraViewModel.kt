@@ -236,12 +236,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 focusReticle = null
             )
         }
-        if (mode == CameraMode.VIDEO) refreshStorageInfo()
+        if (mode.isVideoGroup) refreshStorageInfo()
     }
 
     fun cycleFlash() {
         val current = _uiState.value.flashMode
-        val isVideo = _uiState.value.currentMode == CameraMode.VIDEO
+        val isVideo = _uiState.value.currentMode.isVideoGroup
         val next = if (isVideo) {
             if (current == FlashMode.TORCH) FlashMode.OFF else FlashMode.TORCH
         } else {
@@ -821,7 +821,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             state.aiConfig.noKeyRequired ||
             AiUrlValidator.isLocalOrPrivateUrl(state.aiConfig.baseUrl)
         if (!state.aiConfig.onlineEnabled || !hasAuth) {
-            showBanner("Hãy cấu hình & bật AI BYOK trong Của tôi trước")
+            showBanner("Hãy cấu hình & bật AI BYOK trong Cài đặt trước")
             return
         }
         viewModelScope.launch {
@@ -965,6 +965,67 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.value.builtInProfiles
         )
         _uiState.update { it.copy(libPatcher = current.libPatcher, activeProfileWarmTint = current.warmTint) }
+    }
+
+    fun resetConfigToOriginal() {
+        _uiState.update {
+            it.copy(
+                libPatcher = LibPatcherParams.NEUTRAL,
+                activeProfileWarmTint = 0f,
+                shadowSliderOffset = 0f,
+                activeFilterId = "original",
+                showConfigSheet = false
+            )
+        }
+        viewModelScope.launch {
+            settingsRepo.updateActiveProfileId(GCamPresets.STOCK_ID)
+            settingsRepo.updateHdrMode(HdrMode.ZSL)
+            settingsRepo.updateDefaultFilter("original", 1f)
+        }
+        showBanner("Đã đưa Config & Lib Patcher về chế độ gốc")
+    }
+
+    fun resetLutToOriginal() {
+        viewModelScope.launch {
+            settingsRepo.updateActiveLutId(com.example.data.model.BuiltInLuts.ID_NONE)
+            settingsRepo.updateLutIntensity(1f)
+            _uiState.update { it.copy(activeLutData = null) }
+            showBanner("Đã tắt 3D LUT — về màu gốc")
+        }
+    }
+
+    fun resetSoocToOriginal() {
+        _uiState.update {
+            it.copy(activeSoocParams = SoocParams())
+        }
+        viewModelScope.launch {
+            settingsRepo.updateActiveSoocId("natural")
+            settingsRepo.updateSoocIntensity(0f)
+        }
+        showBanner("Đã đưa SOOC & 8 kênh HSL về chế độ gốc")
+    }
+
+    fun resetAllLooksToOriginal() {
+        _uiState.update {
+            it.copy(
+                libPatcher = LibPatcherParams.NEUTRAL,
+                activeProfileWarmTint = 0f,
+                shadowSliderOffset = 0f,
+                activeFilterId = "original",
+                activeLutData = null,
+                activeSoocParams = SoocParams()
+            )
+        }
+        viewModelScope.launch {
+            settingsRepo.updateActiveProfileId(GCamPresets.STOCK_ID)
+            settingsRepo.updateHdrMode(HdrMode.ZSL)
+            settingsRepo.updateDefaultFilter("original", 1f)
+            settingsRepo.updateActiveLutId(com.example.data.model.BuiltInLuts.ID_NONE)
+            settingsRepo.updateLutIntensity(1f)
+            settingsRepo.updateActiveSoocId("natural")
+            settingsRepo.updateSoocIntensity(0f)
+        }
+        showBanner("Đã đưa toàn bộ Config, LUT & SOOC về chế độ gốc")
     }
 
     fun importConfigJson(uri: Uri) {
@@ -1509,7 +1570,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val seconds = _uiState.value.timerOption.seconds
-        if (_uiState.value.currentMode == CameraMode.VIDEO || seconds <= 0) {
+        if (_uiState.value.currentMode.isVideoGroup || seconds <= 0) {
             executeAction()
             return
         }

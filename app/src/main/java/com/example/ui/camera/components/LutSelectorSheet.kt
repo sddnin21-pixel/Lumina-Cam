@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -27,6 +28,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -57,6 +59,7 @@ fun LutSelectorSheet(
     onSelectLut: (String) -> Unit,
     onIntensityChange: (Float) -> Unit,
     onImportCubeLut: () -> Unit,
+    onResetToOriginal: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -84,16 +87,30 @@ fun LutSelectorSheet(
                     text = stringResource(R.string.cinema_lut_title),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(
-                    onClick = onImportCubeLut,
-                    border = BorderStroke(0.7.dp, CinemaAmber.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(99.dp)
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.cinema_import_cube), color = CinemaAmber, fontSize = 11.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = onResetToOriginal,
+                        border = BorderStroke(0.7.dp, if (activeLutId == BuiltInLuts.ID_NONE) GlassBorder else CinemaAmber.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(99.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Về gốc", color = CinemaAmber, fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = onImportCubeLut,
+                        border = BorderStroke(0.7.dp, CinemaAmber.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(99.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.cinema_import_cube), color = CinemaAmber, fontSize = 11.sp)
+                    }
                 }
             }
 

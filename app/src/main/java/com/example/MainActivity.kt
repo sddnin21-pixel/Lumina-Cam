@@ -170,6 +170,18 @@ class MainActivity : ComponentActivity() {
                                 onOpenConfigs = { cameraViewModel.toggleConfigSheet(true) },
                                 onOpenLuts = { cameraViewModel.toggleLutSheet(true) },
                                 onOpenSooc = { cameraViewModel.toggleSoocSheet(true) },
+                                onResetConfigToOriginal = cameraViewModel::resetConfigToOriginal,
+                                onResetLutToOriginal = cameraViewModel::resetLutToOriginal,
+                                onResetSoocToOriginal = cameraViewModel::resetSoocToOriginal,
+                                onResetAllLooksToOriginal = cameraViewModel::resetAllLooksToOriginal,
+                                onGridChange = cameraViewModel::setGridMode,
+                                onToggleHorizon = cameraViewModel::setHorizonEnabled,
+                                onToggleHistogram = cameraViewModel::setHistogramEnabled,
+                                onToggleWatermark = cameraViewModel::setWatermarkEnabled,
+                                onVideoQualityChange = cameraViewModel::setVideoQuality,
+                                onVideoFpsChange = cameraViewModel::setVideoFps,
+                                onPhysicalLensSelect = cameraViewModel::setSelectedPhysicalLensId,
+                                onToggleAstroMode = cameraViewModel::setAstroModeEnabled,
                                 onClearCache = cameraViewModel::clearCache,
                                 onExportBackup = { exportBackupLauncher.launch("lumina_cam_backup.json") },
                                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) }
@@ -195,6 +207,7 @@ class MainActivity : ComponentActivity() {
                                     onExportJson = { exportJsonLauncher.launch("lumina_config_${activeProfile.id}.json") },
                                     onWatermarkStyleChange = cameraViewModel::setWatermarkStyle,
                                     onCustomDeviceLabelChange = cameraViewModel::setCustomDeviceLabel,
+                                    onResetToOriginal = cameraViewModel::resetConfigToOriginal,
                                     onDismiss = { cameraViewModel.toggleConfigSheet(false) }
                                 )
                             }
@@ -214,6 +227,7 @@ class MainActivity : ComponentActivity() {
                                     onSelectLut = cameraViewModel::selectLut,
                                     onIntensityChange = cameraViewModel::setLutIntensity,
                                     onImportCubeLut = { importCubeLauncher.launch(arrayOf("*/*")) },
+                                    onResetToOriginal = cameraViewModel::resetLutToOriginal,
                                     onDismiss = { cameraViewModel.toggleLutSheet(false) }
                                 )
                             }
@@ -227,6 +241,7 @@ class MainActivity : ComponentActivity() {
                                     onIntensityChange = cameraViewModel::updateSoocIntensity,
                                     onParamsChange = cameraViewModel::updateSoocParams,
                                     onSaveRecipe = cameraViewModel::saveCustomSoocRecipe,
+                                    onResetToOriginal = cameraViewModel::resetSoocToOriginal,
                                     onDismiss = { cameraViewModel.toggleSoocSheet(false) }
                                 )
                             }
