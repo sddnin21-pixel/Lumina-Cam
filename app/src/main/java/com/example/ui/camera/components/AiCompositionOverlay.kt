@@ -61,12 +61,14 @@ import com.example.ui.theme.PeakingGreen
 import kotlin.math.cos
 import kotlin.math.sin
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+
 /**
  * Live-only Doka-style AI Framing overlay rendered strictly above the viewfinder
  * (never baked into saved captures). Covers all 4 stages:
- * 1. ANALYZING — subtle particle sweep
+ * 1. ANALYZING — glowing vertical laser scanline + breathing corner brackets + radar pulse
  * 2. GUIDING — dashed guide line + Target Ring + star reticle
- * 3. LOCKED_ZOOM — rainbow rounded zoom-lock frame + "Tiếp tục phóng to"
+ * 3. LOCKED_ZOOM — rainbow rounded zoom-lock frame + auto-zoom badge / reset 1×
  * 4. SUGGESTION — bottom banner with suggested SOOC preset + Undo
  */
 @Composable
@@ -74,6 +76,7 @@ fun AiCompositionOverlay(
     state: AiFramingState,
     deviceRotationDeg: Int = 0,
     onContinueZoom: () -> Unit,
+    onResetZoom: () -> Unit = {},
     onApplySuggestedPreset: (String) -> Unit,
     onUndoPreset: () -> Unit,
     onDismiss: () -> Unit,
@@ -100,24 +103,95 @@ fun AiCompositionOverlay(
     Box(modifier = modifier.fillMaxSize()) {
         when (state.stage) {
             AiFramingStage.ANALYZING -> {
+                val scanProgress by infinite.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1250, easing = LinearEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "ai_scan_sweep"
+                )
+                val radarPulse by infinite.animateFloat(
+                    initialValue = 0.2f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1100, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "ai_radar_pulse"
+                )
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val baseR = minOf(size.width, size.height) * 0.24f
-                    for (i in 0 until 20) {
-                        val angle = phase + i * 0.314f
-                        val r = baseR * (0.72f + 0.35f * sin(phase * 1.5f + i))
-                        val px = cx + cos(angle) * r
-                        val py = cy + sin(angle) * r
+                    val w = size.width
+                    val h = size.height
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    val padX = w * 0.12f
+                    val padY = h * 0.14f
+                    val bracketLen = 28.dp.toPx()
+                    val strokeW = 2.6.dp.toPx()
+                    val breath = sin(phase * 2f) * 6.dp.toPx()
+
+                    // Soft vertical glowing laser scan band
+                    val sweepY = padY + (h - padY * 2f) * scanProgress
+                    val bandH = 64.dp.toPx()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                CinemaAmber.copy(alpha = 0.22f),
+                                CinemaAmber.copy(alpha = 0.42f),
+                                Color.Transparent
+                            ),
+                            startY = sweepY - bandH / 2f,
+                            endY = sweepY + bandH / 2f
+                        ),
+                        topLeft = Offset(padX, (sweepY - bandH / 2f).coerceAtLeast(0f)),
+                        size = Size(w - padX * 2f, bandH)
+                    )
+                    drawLine(
+                        color = CinemaAmber.copy(alpha = 0.95f),
+                        start = Offset(padX, sweepY),
+                        end = Offset(w - padX, sweepY),
+                        strokeWidth = 2.2.dp.toPx()
+                    )
+
+                    // Breathing corner viewfinder brackets
+                    val l = padX - breath * 0.4f
+                    val r = w - padX + breath * 0.4f
+                    val t = padY - breath * 0.4f
+                    val b = h - padY + breath * 0.4f
+                    val bracketColor = CinemaAmber.copy(alpha = 0.9f)
+                    drawLine(bracketColor, Offset(l, t), Offset(l + bracketLen, t), strokeW)
+                    drawLine(bracketColor, Offset(l, t), Offset(l, t + bracketLen), strokeW)
+                    drawLine(bracketColor, Offset(r, t), Offset(r - bracketLen, t), strokeW)
+                    drawLine(bracketColor, Offset(r, t), Offset(r, t + bracketLen), strokeW)
+                    drawLine(bracketColor, Offset(l, b), Offset(l + bracketLen, b), strokeW)
+                    drawLine(bracketColor, Offset(l, b), Offset(l, b - bracketLen), strokeW)
+                    drawLine(bracketColor, Offset(r, b), Offset(r - bracketLen, b), strokeW)
+                    drawLine(bracketColor, Offset(r, b), Offset(r, b - bracketLen), strokeW)
+
+                    // Expanding radar ring + subtle orbiting points
+                    val maxR = minOf(w, h) * 0.28f
+                    drawCircle(
+                        color = CinemaAmber.copy(alpha = (1f - radarPulse) * 0.55f),
+                        radius = maxR * radarPulse,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                    val baseR = minOf(w, h) * 0.19f
+                    for (i in 0 until 12) {
+                        val angle = phase + i * 0.5236f
+                        val rp = baseR * (0.85f + 0.2f * sin(phase * 1.6f + i))
                         drawCircle(
-                            color = CinemaAmber.copy(alpha = 0.28f + 0.45f * (i % 3) / 2f),
-                            radius = 3.dp.toPx(),
-                            center = Offset(px, py)
+                            color = CinemaAmber.copy(alpha = 0.35f + 0.45f * (i % 2)),
+                            radius = 2.6.dp.toPx(),
+                            center = Offset(cx + cos(angle) * rp, cy + sin(angle) * rp)
                         )
                     }
                 }
                 AiHintPill(
-                    text = "AI đang đọc bố cục...",
+                    text = "AI đang quét & căn khung...",
                     sourceLabel = null,
                     onDismiss = onDismiss,
                     modifier = Modifier
@@ -226,34 +300,64 @@ fun AiCompositionOverlay(
                         style = Stroke(width = 2.2.dp.toPx())
                     )
                 }
-                Surface(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 18.dp)
+                        .padding(bottom = 58.dp)
                         .rotate(uiRotation)
-                        .clickable { onContinueZoom() }
-                        .testTag("ai_continue_zoom_button"),
-                    shape = RoundedCornerShape(999.dp),
-                    color = CinemaAmber
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    val zoomVal = state.advice?.suggestedZoom ?: 2f
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { if (state.autoZoomApplied) onDismiss() else onContinueZoom() }
+                            .testTag("ai_continue_zoom_button"),
+                        shape = RoundedCornerShape(999.dp),
+                        color = CinemaAmber
                     ) {
-                        Icon(
-                            Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        val zoomVal = state.advice?.suggestedZoom ?: 2f
-                        Text(
-                            text = "Tiếp tục phóng to %.1f×".format(zoomVal),
-                            color = Color.Black,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (state.autoZoomApplied) {
+                                    "Đã tự phóng to %.1f×".format(zoomVal)
+                                } else {
+                                    "Phóng to %.1f×".format(zoomVal)
+                                },
+                                color = Color.Black,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (state.autoZoomApplied) {
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onResetZoom() }
+                                .testTag("ai_reset_zoom_button"),
+                            shape = RoundedCornerShape(999.dp),
+                            color = GlassSurface,
+                            border = androidx.compose.foundation.BorderStroke(0.7.dp, GlassBorder)
+                        ) {
+                            Text(
+                                text = "Về 1×",
+                                color = InkPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
                     }
                 }
             }

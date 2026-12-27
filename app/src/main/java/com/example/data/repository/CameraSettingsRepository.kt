@@ -16,8 +16,10 @@ import com.example.data.model.BuiltInLuts
 import com.example.data.model.CameraSettings
 import com.example.data.model.FrameGuideOption
 import com.example.data.model.GridMode
+import com.example.data.model.FrontPhotoResolutionOption
 import com.example.data.model.HdrMode
 import com.example.data.model.PeakingColor
+import com.example.data.model.RearPhotoResolutionOption
 import com.example.data.model.ShutterDisplayMode
 import com.example.data.model.VideoBitrateOption
 import com.example.data.model.VideoCodecOption
@@ -53,6 +55,8 @@ class CameraSettingsRepository(private val context: Context) {
         val VIDEO_QUALITY = stringPreferencesKey("video_quality")
         val VIDEO_FPS = stringPreferencesKey("video_fps")
         val VIDEO_CODEC = stringPreferencesKey("video_codec")
+        val REAR_PHOTO_RESOLUTION = stringPreferencesKey("rear_photo_resolution")
+        val FRONT_PHOTO_RESOLUTION = stringPreferencesKey("front_photo_resolution")
         val ENABLE_RAW = booleanPreferencesKey("enable_raw")
         val ENABLE_MIRRORLESS = booleanPreferencesKey("enable_mirrorless")
         val ENABLE_HI_RES = booleanPreferencesKey("enable_hi_res")
@@ -127,6 +131,16 @@ class CameraSettingsRepository(private val context: Context) {
                 videoCodec = runCatching {
                     VideoCodecOption.valueOf(prefs[Keys.VIDEO_CODEC] ?: VideoCodecOption.H264.name)
                 }.getOrDefault(VideoCodecOption.H264),
+                rearPhotoResolution = runCatching {
+                    RearPhotoResolutionOption.valueOf(
+                        prefs[Keys.REAR_PHOTO_RESOLUTION] ?: RearPhotoResolutionOption.AUTO.name
+                    )
+                }.getOrDefault(RearPhotoResolutionOption.AUTO),
+                frontPhotoResolution = runCatching {
+                    FrontPhotoResolutionOption.valueOf(
+                        prefs[Keys.FRONT_PHOTO_RESOLUTION] ?: FrontPhotoResolutionOption.AUTO.name
+                    )
+                }.getOrDefault(FrontPhotoResolutionOption.AUTO),
                 enableRaw = prefs[Keys.ENABLE_RAW] ?: false,
                 enableMirrorless = prefs[Keys.ENABLE_MIRRORLESS] ?: false,
                 enableHiRes = prefs[Keys.ENABLE_HI_RES] ?: false,
@@ -227,6 +241,12 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun updateVideoCodec(codec: VideoCodecOption) =
         edit { it[Keys.VIDEO_CODEC] = codec.name }
+
+    suspend fun updateRearPhotoResolution(resolution: RearPhotoResolutionOption) =
+        edit { it[Keys.REAR_PHOTO_RESOLUTION] = resolution.name }
+
+    suspend fun updateFrontPhotoResolution(resolution: FrontPhotoResolutionOption) =
+        edit { it[Keys.FRONT_PHOTO_RESOLUTION] = resolution.name }
 
     suspend fun updateRaw(enabled: Boolean) =
         edit { it[Keys.ENABLE_RAW] = enabled }
@@ -354,6 +374,8 @@ class CameraSettingsRepository(private val context: Context) {
         prefs[Keys.VIDEO_QUALITY] = s.videoQuality.name
         prefs[Keys.VIDEO_FPS] = s.videoFps.name
         prefs[Keys.VIDEO_CODEC] = s.videoCodec.name
+        prefs[Keys.REAR_PHOTO_RESOLUTION] = s.rearPhotoResolution.name
+        prefs[Keys.FRONT_PHOTO_RESOLUTION] = s.frontPhotoResolution.name
         prefs[Keys.VIDEO_DYNAMIC_RANGE] = s.videoDynamicRange.name
         prefs[Keys.VIDEO_BITRATE] = s.videoBitrate.name
         prefs[Keys.RECORD_LUT_TO_VIDEO] = s.recordLutToVideo

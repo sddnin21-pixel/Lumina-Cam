@@ -85,7 +85,7 @@ fun ProControlsPanel(
                 border = BorderStroke(0.5.dp, GlassBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 4.dp)
             ) {
                 when (activeTab) {
                     ProControlTab.EV -> {
@@ -246,7 +246,7 @@ fun ProControlsPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 val evDisplay = String.format(
                     Locale.US,
@@ -348,8 +348,9 @@ private fun ProPill(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,

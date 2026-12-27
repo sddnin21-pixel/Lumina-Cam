@@ -116,10 +116,15 @@ object ImagePostProcessor {
                 workingBitmap = mirrored
             }
 
-            // 3. Crop ratio (SOOC crop overrides 1:1 target when specified)
+            // 3. Crop ratio (SOOC crop overrides viewfinder ratio; handle portrait & landscape orientation)
+            val effectiveTargetRatio = targetAspectRatio?.let { r ->
+                if (workingBitmap.width > workingBitmap.height && r < 1f) 1f / r else r
+            }
+            val currentRatio = workingBitmap.width.toFloat() / workingBitmap.height.toFloat().coerceAtLeast(1f)
             val cropRatio = when {
                 soocParams.crop != CropOption.ORIGINAL -> soocParams.crop.ratio
-                targetAspectRatio == 1f -> 1f
+                effectiveTargetRatio != null && kotlin.math.abs(currentRatio - effectiveTargetRatio) > 0.02f ->
+                    effectiveTargetRatio
                 else -> null
             }
             if (cropRatio != null) {
@@ -333,16 +338,41 @@ object ImagePostProcessor {
         if (mode == WatermarkFrameMode.OFF) return src
         val isDark = mode == WatermarkFrameMode.MATTE_BLACK
         val isShotByLumina = mode == WatermarkFrameMode.SHOT_BY_LUMINA
-        val bgColor = if (isDark) "#121214".toColorInt() else Color.WHITE
-        val titleColor = if (isDark) "#F7F7F8".toColorInt() else "#111113".toColorInt()
-        val subColor = if (isDark) "#9A9AA3".toColorInt() else "#6E6E77".toColorInt()
-        val dividerColor = if (isDark) "#2A2A30".toColorInt() else "#E3E3E8".toColorInt()
+        val isQusin = mode == WatermarkFrameMode.QUSIN
+        val bgColor = when {
+            isQusin -> "#0D0D11".toColorInt()
+            isDark -> "#121214".toColorInt()
+            else -> Color.WHITE
+        }
+        val titleColor = when {
+            isQusin -> "#F5DFB0".toColorInt()
+            isDark -> "#F7F7F8".toColorInt()
+            else -> "#111113".toColorInt()
+        }
+        val subColor = when {
+            isQusin -> "#ABA69B".toColorInt()
+            isDark -> "#9A9AA3".toColorInt()
+            else -> "#6E6E77".toColorInt()
+        }
+        val dividerColor = when {
+            isQusin -> "#D9B36C".toColorInt()
+            isDark -> "#2A2A30".toColorInt()
+            else -> "#E3E3E8".toColorInt()
+        }
 
         val w = src.width
         val h = src.height
-        val sidePad = if (isShotByLumina) (w * 0.04f).roundToInt().coerceAtLeast(24) else (w * 0.026f).roundToInt().coerceAtLeast(18)
+        val sidePad = when {
+            isQusin -> (w * 0.038f).roundToInt().coerceAtLeast(24)
+            isShotByLumina -> (w * 0.04f).roundToInt().coerceAtLeast(24)
+            else -> (w * 0.026f).roundToInt().coerceAtLeast(18)
+        }
         val topPad = sidePad
-        val bottomPad = if (isShotByLumina) max((h * 0.13f).roundToInt(), 132) else max((h * 0.115f).roundToInt(), 120)
+        val bottomPad = when {
+            isQusin -> max((h * 0.145f).roundToInt(), 152)
+            isShotByLumina -> max((h * 0.13f).roundToInt(), 132)
+            else -> max((h * 0.115f).roundToInt(), 120)
+        }
 
         val framed = createBitmap(w + sidePad * 2, h + topPad + bottomPad)
         val canvas = Canvas(framed)
@@ -391,7 +421,58 @@ object ImagePostProcessor {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         }
 
-        if (isShotByLumina) {
+        if (isQusin) {
+            // Hairline champagne-gold frame border around the photo
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = dividerColor
+                style = Paint.Style.STROKE
+                strokeWidth = (w * 0.0022f).coerceAtLeast(2f)
+                alpha = 185
+            }
+            val inset = (borderPaint.strokeWidth / 2f)
+            canvas.drawRect(
+                sidePad.toFloat() - inset,
+                topPad.toFloat() - inset,
+                (sidePad + w).toFloat() + inset,
+                (topPad + h).toFloat() + inset,
+                borderPaint
+            )
+
+            val centerX = framed.width / 2f
+            val brandSize = (w * 0.036f).coerceIn(30f, 108f)
+            val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = titleColor
+                textSize = brandSize
+                textAlign = Paint.Align.CENTER
+                letterSpacing = 0.08f
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            }
+            val brandY = topPad + h + bottomPad * 0.43f
+            val brandLabel = "Qusin 💫"
+            val halfBrandW = brandPaint.measureText(brandLabel) / 2f
+            val lineGap = (w * 0.025f).coerceAtLeast(14f)
+            val lineLen = (w * 0.08f).coerceAtLeast(36f)
+            val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = dividerColor
+                strokeWidth = (w * 0.002f).coerceAtLeast(2f)
+                alpha = 190
+            }
+            val midY = brandY - brandSize * 0.30f
+            canvas.drawLine(centerX - halfBrandW - lineGap - lineLen, midY, centerX - halfBrandW - lineGap, midY, accentPaint)
+            canvas.drawLine(centerX + halfBrandW + lineGap, midY, centerX + halfBrandW + lineGap + lineLen, midY, accentPaint)
+            canvas.drawText(brandLabel, centerX, brandY, brandPaint)
+
+            val centerSub = Paint(subPaint).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = (w * 0.0175f).coerceIn(15f, 52f)
+            }
+            canvas.drawText("$model  ·  $statsLine", centerX, brandY + brandSize * 0.72f, centerSub)
+            val metaLine = Paint(centerSub).apply {
+                color = "#868178".toColorInt()
+                textSize = (w * 0.015f).coerceIn(13f, 44f)
+            }
+            canvas.drawText("$profileTag  ·  $dateStr", centerX, brandY + brandSize * 1.32f, metaLine)
+        } else if (isShotByLumina) {
             val centerPaint = Paint(titlePaint).apply { textAlign = Paint.Align.CENTER }
             val centerSub = Paint(subPaint).apply { textAlign = Paint.Align.CENTER }
             canvas.drawText("Shot by Lumina  ·  $model", framed.width / 2f, textCenterY, centerPaint)

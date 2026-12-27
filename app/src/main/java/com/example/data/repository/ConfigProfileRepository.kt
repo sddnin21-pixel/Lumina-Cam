@@ -280,6 +280,8 @@ class ConfigProfileRepository(private val context: Context) {
                 put("videoQuality", settings.videoQuality.name)
                 put("videoFps", settings.videoFps.name)
                 put("videoCodec", settings.videoCodec.name)
+                put("rearPhotoResolution", settings.rearPhotoResolution.name)
+                put("frontPhotoResolution", settings.frontPhotoResolution.name)
                 put("videoDynamicRange", settings.videoDynamicRange.name)
                 put("videoBitrate", settings.videoBitrate.name)
                 put("recordLutToVideo", settings.recordLutToVideo)
@@ -354,6 +356,8 @@ class ConfigProfileRepository(private val context: Context) {
                 videoQuality = enumOrDefault(s.optString("videoQuality"), com.example.data.model.VideoQualityOption.FHD_1080P),
                 videoFps = enumOrDefault(s.optString("videoFps"), com.example.data.model.VideoFpsOption.FPS_30),
                 videoCodec = enumOrDefault(s.optString("videoCodec"), com.example.data.model.VideoCodecOption.H264),
+                rearPhotoResolution = enumOrDefault(s.optString("rearPhotoResolution"), com.example.data.model.RearPhotoResolutionOption.AUTO),
+                frontPhotoResolution = enumOrDefault(s.optString("frontPhotoResolution"), com.example.data.model.FrontPhotoResolutionOption.AUTO),
                 videoDynamicRange = enumOrDefault(s.optString("videoDynamicRange"), com.example.data.model.VideoDynamicRangeOption.SDR_8BIT),
                 videoBitrate = enumOrDefault(s.optString("videoBitrate"), com.example.data.model.VideoBitrateOption.AUTO),
                 recordLutToVideo = s.optBoolean("recordLutToVideo", false),

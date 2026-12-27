@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
+import android.media.CamcorderProfile
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -62,6 +65,7 @@ import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -83,6 +87,23 @@ class CameraManager(private val context: Context) {
     private var activeLivePhotoRecording: Recording? = null
     private var previewSurface: Surface? = null
     private var lastRawSupport: RawSensorSupport? = null
+    private val videoCapsCache = ConcurrentHashMap<String, CachedVideoCaps>()
+    @Volatile
+    private var cachedRearPhotoRes: Set<com.example.data.model.RearPhotoResolutionOption>? = null
+    @Volatile
+    private var cachedFrontPhotoRes: Set<com.example.data.model.FrontPhotoResolutionOption>? = null
+    private val rearJpegSizes = mutableMapOf<com.example.data.model.RearPhotoResolutionOption, Size>()
+    private val frontJpegSizes = mutableMapOf<com.example.data.model.FrontPhotoResolutionOption, Size>()
+
+    private data class CachedVideoCaps(
+        val hasAnyEncoderProfile: Boolean,
+        val supports480p: Boolean = false,
+        val supports720p: Boolean = false,
+        val supports1080p: Boolean = false,
+        val supports2k: Boolean = false,
+        val supports4k: Boolean = false,
+        val supportsHlg10Bit: Boolean = false
+    )
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -150,7 +171,8 @@ class CameraManager(private val context: Context) {
         isAiActive: Boolean = false,
         onQrDetected: (QrDetectionState?) -> Unit = {},
         onHistogramUpdate: (List<Float>) -> Unit,
-        onWaveformUpdate: ((List<Float>) -> Unit)? = null
+        onWaveformUpdate: ((List<Float>) -> Unit)? = null,
+        onPreviewBufferChanged: (width: Int, height: Int, rotationDegrees: Int) -> Unit = { _, _, _ -> }
     ): BindResult {
         val provider = cameraProvider ?: return BindResult(CameraCapabilities(), null, "Camera chưa sẵn sàng")
         val baseSelector = if (isFrontCamera) {
@@ -242,6 +264,15 @@ class CameraManager(private val context: Context) {
                 prev.setSurfaceProvider(ContextCompat.getMainExecutor(context)) { request ->
                     val res = request.resolution
                     surfaceTexture.setDefaultBufferSize(res.width, res.height)
+                    // Initial report assuming upright portrait display before TransformationInfo arrives.
+                    val fallbackRot = if (res.width > res.height) 90 else 0
+                    onPreviewBufferChanged(res.width, res.height, fallbackRot)
+                    request.setTransformationInfoListener(cameraExecutor) { info ->
+                        val crop = info.cropRect
+                        val w = if (crop.width() > 0) crop.width() else res.width
+                        val h = if (crop.height() > 0) crop.height() else res.height
+                        onPreviewBufferChanged(w, h, info.rotationDegrees)
+                    }
                     previewSurface?.release()
                     val surface = Surface(surfaceTexture)
                     previewSurface = surface
@@ -259,10 +290,32 @@ class CameraManager(private val context: Context) {
             else -> AspectRatio.RATIO_4_3
         }
 
+        val captureResolutionSelector = run {
+            ensurePhotoResolutionsInspected(provider)
+            val targetSize = if (isFrontCamera) {
+                frontJpegSizes[settings.frontPhotoResolution]
+            } else {
+                rearJpegSizes[settings.rearPhotoResolution]
+            }
+            if (targetSize != null) {
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(aspectStrategy)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            targetSize,
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                        )
+                    )
+                    .build()
+            } else {
+                resolutionSelector
+            }
+        }
+
         val captureBuilder = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setTargetRotation(currentTargetRotation)
-            .setResolutionSelector(resolutionSelector)
+            .setResolutionSelector(captureResolutionSelector)
             .setFlashMode(mapFlashMode(flashMode))
         val c2Extender = androidx.camera.camera2.interop.Camera2Interop.Extender(captureBuilder)
         if (settings.enableMirrorless && lastRawSupport != null) {
@@ -274,59 +327,74 @@ class CameraManager(private val context: Context) {
         val useCaseGroupBuilder = UseCaseGroup.Builder().addUseCase(preview)
         var boundVideo = false
 
+        val baseCameraInfo = runCatching {
+            resolvedBaseSelector.filter(provider.availableCameraInfos).firstOrNull()
+        }.getOrNull()
+        val cachedVideoCaps = baseCameraInfo?.let(::getCachedVideoCaps)
+            ?: CachedVideoCaps(hasAnyEncoderProfile = false)
+
         var boundVideoEffect = false
         if (mode.isVideoGroup) {
-            val preferredQuality = if (settings.videoQuality == VideoQualityOption.UHD_4K) {
-                Quality.UHD
-            } else {
-                Quality.FHD
-            }
-            val qualitySelector = QualitySelector.fromOrderedList(
-                listOf(preferredQuality, Quality.FHD, Quality.HD, Quality.SD),
-                FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
-            )
-            val recorderBuilder = Recorder.Builder()
-                .setQualitySelector(qualitySelector)
-                .setAspectRatio(targetAspectInt)
-            if (settings.videoBitrate.bps > 0) {
-                recorderBuilder.setTargetVideoEncodingBitRate(settings.videoBitrate.bps)
-            }
-            val recorder = recorderBuilder.build()
-
-            val vcBuilder = VideoCapture.Builder(recorder)
-                .setTargetRotation(currentTargetRotation)
-                .setTargetFrameRate(Range(settings.videoFps.fps, settings.videoFps.fps))
-
-            if (settings.videoDynamicRange == com.example.data.model.VideoDynamicRangeOption.HLG_10BIT) {
-                val hlgSupported = runCatching {
-                    val info = resolvedBaseSelector.filter(provider.availableCameraInfos).firstOrNull()
-                    info != null && Recorder.getVideoCapabilities(info).supportedDynamicRanges
-                        .contains(androidx.camera.core.DynamicRange.HLG_10_BIT)
-                }.getOrDefault(false)
-                if (hlgSupported) {
-                    vcBuilder.setDynamicRange(androidx.camera.core.DynamicRange.HLG_10_BIT)
-                    activeBadge = "HLG 10-BIT"
-                } else {
-                    fallbackMsg = "Thiết bị không hỗ trợ quay HLG 10-bit — đang dùng SDR 8-bit"
+            if (cachedVideoCaps.hasAnyEncoderProfile) {
+                // CameraX 1.5.0 exposes SD/HD/FHD/UHD (no Quality.QHD constant).
+                // For QHD_2K, prefer UHD when available or fall back cleanly to FHD/HD/SD.
+                val orderedQualities = when (settings.videoQuality) {
+                    VideoQualityOption.SD_480P -> listOf(Quality.SD, Quality.HD, Quality.FHD)
+                    VideoQualityOption.HD_720P -> listOf(Quality.HD, Quality.SD, Quality.FHD)
+                    VideoQualityOption.FHD_1080P -> listOf(Quality.FHD, Quality.HD, Quality.SD)
+                    VideoQualityOption.QHD_2K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+                    VideoQualityOption.UHD_4K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
                 }
-            }
-            val vc = vcBuilder.build()
-            videoCapture = vc
-            useCaseGroupBuilder.addUseCase(vc)
-            boundVideo = true
-
-            if (settings.recordLutToVideo) {
-                val proc = videoLutProcessor ?: com.example.gl.VideoLutEffectProcessor().also {
-                    videoLutProcessor = it
+                val fallbackAnchor = when (settings.videoQuality) {
+                    VideoQualityOption.SD_480P -> Quality.SD
+                    VideoQualityOption.HD_720P -> Quality.HD
+                    else -> Quality.FHD
                 }
-                useCaseGroupBuilder.addEffect(
-                    proc.createCameraEffect { err ->
-                        AppCrashLogger.logError("VideoLutEffect", "Effect runtime failure", err)
-                    }
+                val qualitySelector = QualitySelector.fromOrderedList(
+                    orderedQualities,
+                    FallbackStrategy.lowerQualityOrHigherThan(fallbackAnchor)
                 )
-                boundVideoEffect = true
+                val recorderBuilder = Recorder.Builder()
+                    .setQualitySelector(qualitySelector)
+                    .setAspectRatio(targetAspectInt)
+                if (settings.videoBitrate.bps > 0) {
+                    recorderBuilder.setTargetVideoEncodingBitRate(settings.videoBitrate.bps)
+                }
+                val recorder = recorderBuilder.build()
+
+                val vcBuilder = VideoCapture.Builder(recorder)
+                    .setTargetRotation(currentTargetRotation)
+                    .setTargetFrameRate(Range(settings.videoFps.fps, settings.videoFps.fps))
+
+                if (settings.videoDynamicRange == com.example.data.model.VideoDynamicRangeOption.HLG_10BIT) {
+                    if (cachedVideoCaps.supportsHlg10Bit) {
+                        vcBuilder.setDynamicRange(androidx.camera.core.DynamicRange.HLG_10_BIT)
+                        activeBadge = "HLG 10-BIT"
+                    } else {
+                        fallbackMsg = "Thiết bị không hỗ trợ quay HLG 10-bit — đang dùng SDR 8-bit"
+                    }
+                }
+                val vc = vcBuilder.build()
+                videoCapture = vc
+                useCaseGroupBuilder.addUseCase(vc)
+                boundVideo = true
+
+                if (settings.recordLutToVideo) {
+                    val proc = videoLutProcessor ?: com.example.gl.VideoLutEffectProcessor().also {
+                        videoLutProcessor = it
+                    }
+                    useCaseGroupBuilder.addEffect(
+                        proc.createCameraEffect { err ->
+                            AppCrashLogger.logError("VideoLutEffect", "Effect runtime failure", err)
+                        }
+                    )
+                    boundVideoEffect = true
+                }
+            } else {
+                videoCapture = null
+                fallbackMsg = "Thiết bị không cung cấp cấu hình mã hóa video (EncoderProfiles)"
             }
-        } else if (mode == CameraMode.PHOTO && settings.enableLivePhoto) {
+        } else if (mode == CameraMode.PHOTO && settings.enableLivePhoto && cachedVideoCaps.hasAnyEncoderProfile) {
             val liveQualitySelector = QualitySelector.fromOrderedList(
                 listOf(Quality.HD, Quality.FHD, Quality.SD),
                 FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
@@ -343,6 +411,9 @@ class CameraManager(private val context: Context) {
             useCaseGroupBuilder.addUseCase(vc)
             boundVideo = true
         } else {
+            if (mode == CameraMode.PHOTO && settings.enableLivePhoto && !cachedVideoCaps.hasAnyEncoderProfile && activeBadge == "LIVE") {
+                activeBadge = null
+            }
             videoCapture = null
             useCaseGroupBuilder.addUseCase(capture)
         }
@@ -381,6 +452,7 @@ class CameraManager(private val context: Context) {
             qrAnalyzer?.close()
 
             val analyzer = QrAndFrameAnalyzer(
+                context = context,
                 isQrEnabled = { mode == CameraMode.PHOTO && settings.enableQrScan },
                 isPaused = isQrPaused,
                 isFrontCamera = { isFrontCamera },
@@ -581,14 +653,7 @@ class CameraManager(private val context: Context) {
         }
         lastRawSupport = rawSupport
 
-        val videoCaps = runCatching { Recorder.getVideoCapabilities(info) }.getOrNull()
-        val supportedQualities = runCatching {
-            videoCaps?.getSupportedQualities(androidx.camera.core.DynamicRange.SDR).orEmpty()
-        }.getOrDefault(emptyList())
-        val supports4k = supportedQualities.contains(Quality.UHD)
-        val supportsHlg10Bit = runCatching {
-            videoCaps?.supportedDynamicRanges?.contains(androidx.camera.core.DynamicRange.HLG_10_BIT) == true
-        }.getOrDefault(false)
+        val videoCaps = getCachedVideoCaps(info)
 
         return CameraCapabilities(
             minZoom = minZoom,
@@ -603,10 +668,16 @@ class CameraManager(private val context: Context) {
             supportsHdrExtension = supportsHdr,
             supportsBokehExtension = supportsBokeh,
             supportsNightExtension = supportsNight,
-            supports4k = supports4k,
+            supports480p = videoCaps.supports480p,
+            supports720p = videoCaps.supports720p,
+            supports1080p = videoCaps.supports1080p,
+            supports2k = videoCaps.supports2k,
+            supports4k = videoCaps.supports4k,
             supports60fps = supports60fps,
             supports120fps = supports120fps,
-            supportsHlg10Bit = supportsHlg10Bit,
+            supportsHlg10Bit = videoCaps.supportsHlg10Bit,
+            supportedRearPhotoResolutions = cachedRearPhotoRes ?: setOf(com.example.data.model.RearPhotoResolutionOption.AUTO),
+            supportedFrontPhotoResolutions = cachedFrontPhotoRes ?: setOf(com.example.data.model.FrontPhotoResolutionOption.AUTO),
             physicalLensIds = physicalLenses,
             isoRange = isoRange,
             exposureTimeRangeNs = shutterRange,
@@ -615,6 +686,142 @@ class CameraManager(private val context: Context) {
             exposureCompStep = expStep,
             availableZoomPresets = zoomPresets
         )
+    }
+
+    private fun ensurePhotoResolutionsInspected(provider: ProcessCameraProvider) {
+        if (cachedRearPhotoRes != null && cachedFrontPhotoRes != null) return
+        val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            ?: return
+
+        fun collectJpegSizes(selector: CameraSelector): List<Size> {
+            val info = runCatching { selector.filter(provider.availableCameraInfos).firstOrNull() }.getOrNull()
+                ?: return emptyList()
+            val camId = runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull() ?: return emptyList()
+            val chars = runCatching { camMgr.getCameraCharacteristics(camId) }.getOrNull() ?: return emptyList()
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
+            val list = mutableListOf<Size>()
+            map.getOutputSizes(ImageFormat.JPEG)?.let { list.addAll(it) }
+            map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.let { list.addAll(it) }
+            return list
+        }
+
+        if (cachedRearPhotoRes == null) {
+            val rearSizes = collectJpegSizes(CameraSelector.DEFAULT_BACK_CAMERA)
+            val rearPairs = rearSizes.map { it.width to it.height }
+            val supported = mutableSetOf(com.example.data.model.RearPhotoResolutionOption.AUTO)
+            com.example.data.model.RearPhotoResolutionOption.entries.forEach { opt ->
+                val target = opt.targetMp ?: return@forEach
+                matchSizeForTargetMp(rearPairs, target)?.let { (w, h) ->
+                    supported.add(opt)
+                    rearJpegSizes[opt] = Size(w, h)
+                }
+            }
+            cachedRearPhotoRes = supported
+        }
+
+        if (cachedFrontPhotoRes == null) {
+            val frontSizes = collectJpegSizes(CameraSelector.DEFAULT_FRONT_CAMERA)
+            val frontPairs = frontSizes.map { it.width to it.height }
+            val supported = mutableSetOf(com.example.data.model.FrontPhotoResolutionOption.AUTO)
+            com.example.data.model.FrontPhotoResolutionOption.entries.forEach { opt ->
+                val target = opt.targetMp ?: return@forEach
+                matchSizeForTargetMp(frontPairs, target)?.let { (w, h) ->
+                    supported.add(opt)
+                    frontJpegSizes[opt] = Size(w, h)
+                }
+            }
+            cachedFrontPhotoRes = supported
+        }
+    }
+
+    private fun getCachedVideoCaps(info: androidx.camera.core.CameraInfo): CachedVideoCaps {
+        val cameraId = runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull()
+            ?: return CachedVideoCaps(hasAnyEncoderProfile = false)
+        videoCapsCache[cameraId]?.let { return it }
+
+        val hasProfiles = hasAnyEncoderProfile(cameraId)
+        val computed = if (!hasProfiles) {
+            CachedVideoCaps(hasAnyEncoderProfile = false)
+        } else {
+            val videoCaps = runCatching { Recorder.getVideoCapabilities(info) }.getOrNull()
+            val supportedQualities = runCatching {
+                videoCaps?.getSupportedQualities(androidx.camera.core.DynamicRange.SDR).orEmpty()
+            }.getOrDefault(emptyList())
+            val supports480p = supportedQualities.contains(Quality.SD)
+            val supports720p = supportedQualities.contains(Quality.HD)
+            val supports1080p = supportedQualities.contains(Quality.FHD)
+            val supports4k = supportedQualities.contains(Quality.UHD)
+            val supports2k = detectSupports2k(cameraId) || supports4k
+            val supportsHlg10Bit = runCatching {
+                videoCaps?.supportedDynamicRanges?.contains(androidx.camera.core.DynamicRange.HLG_10_BIT) == true
+            }.getOrDefault(false)
+            CachedVideoCaps(
+                hasAnyEncoderProfile = supportedQualities.isNotEmpty(),
+                supports480p = supports480p,
+                supports720p = supports720p,
+                supports1080p = supports1080p,
+                supports2k = supports2k,
+                supports4k = supports4k,
+                supportsHlg10Bit = supportsHlg10Bit
+            )
+        }
+        videoCapsCache[cameraId] = computed
+        return computed
+    }
+
+    @Suppress("DEPRECATION")
+    private fun detectSupports2k(cameraId: String): Boolean {
+        val intId = cameraId.toIntOrNull()
+        val hasProfile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val p2k = runCatching { CamcorderProfile.getAll(cameraId, CamcorderProfile.QUALITY_2K) }.getOrNull()
+            val pqhd = runCatching { CamcorderProfile.getAll(cameraId, CamcorderProfile.QUALITY_QHD) }.getOrNull()
+            (p2k?.videoProfiles?.isNotEmpty() == true) || (pqhd?.videoProfiles?.isNotEmpty() == true)
+        } else if (intId != null) {
+            runCatching { CamcorderProfile.hasProfile(intId, CamcorderProfile.QUALITY_QHD) }.getOrDefault(false)
+        } else false
+        if (hasProfile) return true
+
+        return runCatching {
+            val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            val chars = camMgr?.getCameraCharacteristics(cameraId) ?: return false
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return false
+            map.getOutputSizes(MediaRecorder::class.java)?.any { s ->
+                val longSide = maxOf(s.width, s.height)
+                val shortSide = minOf(s.width, s.height)
+                longSide >= 2000 && shortSide >= 1080 && shortSide <= 1600
+            } == true
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hasAnyEncoderProfile(cameraId: String): Boolean {
+        val qualities = intArrayOf(
+            CamcorderProfile.QUALITY_HIGH,
+            CamcorderProfile.QUALITY_LOW,
+            CamcorderProfile.QUALITY_2160P,
+            CamcorderProfile.QUALITY_1080P,
+            CamcorderProfile.QUALITY_720P,
+            CamcorderProfile.QUALITY_480P,
+            CamcorderProfile.QUALITY_CIF,
+            CamcorderProfile.QUALITY_QVGA,
+            CamcorderProfile.QUALITY_QCIF
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            for (q in qualities) {
+                val profiles = runCatching { CamcorderProfile.getAll(cameraId, q) }.getOrNull()
+                if (profiles != null && profiles.videoProfiles.isNotEmpty()) {
+                    return true
+                }
+            }
+            return false
+        }
+        val intId = cameraId.toIntOrNull() ?: return false
+        for (q in qualities) {
+            if (runCatching { CamcorderProfile.hasProfile(intId, q) }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return false
     }
 
     fun applyFlashMode(flashMode: FlashMode) {
@@ -1011,5 +1218,26 @@ class CameraManager(private val context: Context) {
         FlashMode.OFF, FlashMode.TORCH -> ImageCapture.FLASH_MODE_OFF
         FlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
         FlashMode.ON -> ImageCapture.FLASH_MODE_ON
+    }
+
+    companion object {
+        /**
+         * Matches the closest sensor JPEG output size within [targetMp * 0.80, targetMp * 1.25].
+         * Returns null when the sensor does not expose a native output in that MP tier.
+         */
+        fun matchSizeForTargetMp(sizes: List<Pair<Int, Int>>, targetMp: Int): Pair<Int, Int>? {
+            if (targetMp <= 0 || sizes.isEmpty()) return null
+            val minPx = targetMp * 800_000.0
+            val maxPx = targetMp * 1_250_000.0
+            val targetPx = targetMp * 1_000_000.0
+            return sizes
+                .filter { (w, h) ->
+                    val px = w.toDouble() * h.toDouble()
+                    px in minPx..maxPx
+                }
+                .minByOrNull { (w, h) ->
+                    kotlin.math.abs(w.toDouble() * h.toDouble() - targetPx)
+                }
+        }
     }
 }

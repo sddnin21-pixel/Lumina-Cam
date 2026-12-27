@@ -124,22 +124,27 @@ fun QuickSettingsSheet(
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
             ) {
-                ChoiceChipPill(
-                    label = VideoQualityOption.FHD_1080P.label,
-                    selected = settings.videoQuality == VideoQualityOption.FHD_1080P,
-                    onClick = { onVideoQualityChange(VideoQualityOption.FHD_1080P) },
-                    modifier = Modifier.weight(1f)
-                )
-                ChoiceChipPill(
-                    label = if (capabilities.supports4k) "4K UHD" else "4K (N/A)",
-                    selected = settings.videoQuality == VideoQualityOption.UHD_4K && capabilities.supports4k,
-                    onClick = { onVideoQualityChange(VideoQualityOption.UHD_4K) },
-                    modifier = Modifier.weight(1f),
-                    enabled = capabilities.supports4k
-                )
+                VideoQualityOption.entries.forEach { quality ->
+                    val supported = when (quality) {
+                        VideoQualityOption.SD_480P -> capabilities.supports480p
+                        VideoQualityOption.HD_720P -> capabilities.supports720p
+                        VideoQualityOption.FHD_1080P -> capabilities.supports1080p
+                        VideoQualityOption.QHD_2K -> capabilities.supports2k
+                        VideoQualityOption.UHD_4K -> capabilities.supports4k
+                    }
+                    ChoiceChipPill(
+                        label = if (supported) quality.label else "${quality.label} (N/A)",
+                        selected = settings.videoQuality == quality && supported,
+                        onClick = { onVideoQualityChange(quality) },
+                        enabled = supported,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

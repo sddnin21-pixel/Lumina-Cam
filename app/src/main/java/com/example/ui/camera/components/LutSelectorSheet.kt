@@ -141,6 +141,13 @@ fun LutSelectorSheet(
                         modifier = Modifier.width(38.dp)
                     )
                 }
+            } else {
+                Text(
+                    text = "Chạm một LUT bên dưới để áp màu trực tiếp lên khung ngắm",
+                    color = TextSecondary,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
             }
 
             BuiltInLuts.PRESETS.forEach { preset ->

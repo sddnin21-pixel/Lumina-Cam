@@ -18,6 +18,7 @@ import androidx.camera.core.CameraEffect
 import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
+import com.example.data.model.FilterPresets
 import com.example.data.model.LibPatcherParams
 import com.example.data.model.LutData3D
 import com.example.data.model.SoocParams
@@ -31,6 +32,9 @@ data class VideoGradeParams(
     val warmTint: Float = 0f,
     val lut: LutData3D? = null,
     val lutIntensity: Float = 1f,
+    val filterEnabled: Boolean = false,
+    val filterMatrix: FloatArray = FilterPresets.IDENTITY_MAT3,
+    val filterOffset: FloatArray = FilterPresets.ZERO_OFFSET,
     val soocParams: SoocParams = SoocParams(),
     val soocIntensity: Float = 1f
 )
@@ -190,7 +194,7 @@ class VideoLutEffectProcessor : SurfaceProcessor {
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uLutIntensity"), p.lutIntensity.coerceIn(0f, 1f))
 
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(programId, "uTexMatrix"), 1, false, texMatrix, 0)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uAnamorphicScaleY"), 1f)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(programId, "uVertexScale"), 1f, 1f)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(programId, "uTexelSize"), 1f / outW.toFloat(), 1f / outH.toFloat())
 
             val lp = p.libPatcher
@@ -209,6 +213,12 @@ class VideoLutEffectProcessor : SurfaceProcessor {
             if (swLoc >= 0) GLES20.glUniform1f(swLoc, lp.skinToneWarmth)
             val spLoc = GLES20.glGetUniformLocation(programId, "uSkinToneProtection")
             if (spLoc >= 0) GLES20.glUniform1f(spLoc, lp.skinToneProtection)
+            val feLoc = GLES20.glGetUniformLocation(programId, "uFilterEnabled")
+            if (feLoc >= 0) GLES20.glUniform1f(feLoc, if (p.filterEnabled) 1f else 0f)
+            val fmLoc = GLES20.glGetUniformLocation(programId, "uFilterMatrix")
+            if (fmLoc >= 0) GLES20.glUniformMatrix3fv(fmLoc, 1, false, p.filterMatrix, 0)
+            val foLoc = GLES20.glGetUniformLocation(programId, "uFilterOffset")
+            if (foLoc >= 0) GLES20.glUniform3fv(foLoc, 1, p.filterOffset, 0)
 
             // Never bake monitoring assists into recorded clips.
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uPeakingEnabled"), 0f)

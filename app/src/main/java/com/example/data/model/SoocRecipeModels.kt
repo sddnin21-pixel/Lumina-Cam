@@ -45,7 +45,8 @@ enum class WatermarkFrameMode(val label: String) {
     OFF("Tắt"),
     WHITE("Viền trắng"),
     MATTE_BLACK("Đen nhám"),
-    SHOT_BY_LUMINA("Shot by Lumina")
+    SHOT_BY_LUMINA("Shot by Lumina"),
+    QUSIN("Qusin 💫")
 }
 
 enum class CropOption(val label: String, val ratio: Float?) {
@@ -180,7 +181,15 @@ data class SoocParams(
         put("hsl", arr)
     }
 
+    val isColorNeutral: Boolean
+        get() = exposure == 0f && contrast == 0f && highlights == 0f && shadows == 0f &&
+            whites == 0f && blacks == 0f && grain == 0f && mist == 0f && fade == 0f &&
+            vignette == 0f && sharpness == 0f && microContrast == 0f && noiseReduction == 0f &&
+            vibrance == 0f && temperature == 0f && tint == 0f && hsl.all { it.isNeutral }
+
     companion object {
+        val NEUTRAL = SoocParams(sharpness = 0f)
+
         fun fromJson(obj: JSONObject?): SoocParams {
             if (obj == null) return SoocParams()
             val hslArr = obj.optJSONArray("hsl")

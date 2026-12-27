@@ -121,6 +121,8 @@ fun SettingsScreen(
     onToggleHistogram: (Boolean) -> Unit = {},
     onToggleWatermark: (Boolean) -> Unit = {},
     onVideoQualityChange: (VideoQualityOption) -> Unit = {},
+    onRearPhotoResolutionChange: (com.example.data.model.RearPhotoResolutionOption) -> Unit = {},
+    onFrontPhotoResolutionChange: (com.example.data.model.FrontPhotoResolutionOption) -> Unit = {},
     onVideoFpsChange: (VideoFpsOption) -> Unit = {},
     onPhysicalLensSelect: (String?) -> Unit = {},
     onToggleAstroMode: (Boolean) -> Unit = {},
@@ -344,6 +346,48 @@ fun SettingsScreen(
                     onCheckedChange = onToggleHiRes
                 )
                 DividerLine()
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text("Độ phân giải ảnh cam sau", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Tùy theo độ phân giải JPEG cảm biến hỗ trợ", color = InkSecondary, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
+                        com.example.data.model.RearPhotoResolutionOption.entries.forEach { opt ->
+                            val supported = opt == com.example.data.model.RearPhotoResolutionOption.AUTO ||
+                                state.capabilities.supportedRearPhotoResolutions.contains(opt)
+                            SettingsChip(
+                                label = if (supported) opt.label else "${opt.label} (N/A)",
+                                active = state.settings.rearPhotoResolution == opt && supported,
+                                enabled = supported,
+                                onClick = { onRearPhotoResolutionChange(opt) }
+                            )
+                        }
+                    }
+                }
+                DividerLine()
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text("Độ phân giải ảnh cam trước", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Tùy theo độ phân giải JPEG cảm biến hỗ trợ", color = InkSecondary, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
+                        com.example.data.model.FrontPhotoResolutionOption.entries.forEach { opt ->
+                            val supported = opt == com.example.data.model.FrontPhotoResolutionOption.AUTO ||
+                                state.capabilities.supportedFrontPhotoResolutions.contains(opt)
+                            SettingsChip(
+                                label = if (supported) opt.label else "${opt.label} (N/A)",
+                                active = state.settings.frontPhotoResolution == opt && supported,
+                                enabled = supported,
+                                onClick = { onFrontPhotoResolutionChange(opt) }
+                            )
+                        }
+                    }
+                }
+                DividerLine()
                 SettingsToggleRow(
                     title = "Motion Photo (Live Photo)",
                     subtitle = "Nhúng video ngắn vào ảnh JPEG chuẩn _MP.jpg (có nút xuất MP4 trong Thư viện)",
@@ -394,24 +438,28 @@ fun SettingsScreen(
 
             // Group 3: Video & Cinema Rig
             SettingsGroup(title = "VIDEO & CINEMA RIG", icon = Icons.Outlined.Videocam) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text("Chất lượng video", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SettingsChip(
-                            label = VideoQualityOption.FHD_1080P.label,
-                            active = state.settings.videoQuality == VideoQualityOption.FHD_1080P,
-                            onClick = { onVideoQualityChange(VideoQualityOption.FHD_1080P) }
-                        )
-                        SettingsChip(
-                            label = if (state.capabilities.supports4k) "4K UHD" else "4K (N/A)",
-                            active = state.settings.videoQuality == VideoQualityOption.UHD_4K && state.capabilities.supports4k,
-                            enabled = state.capabilities.supports4k,
-                            onClick = { onVideoQualityChange(VideoQualityOption.UHD_4K) }
-                        )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
+                        VideoQualityOption.entries.forEach { q ->
+                            val supported = when (q) {
+                                VideoQualityOption.SD_480P -> state.capabilities.supports480p
+                                VideoQualityOption.HD_720P -> state.capabilities.supports720p
+                                VideoQualityOption.FHD_1080P -> state.capabilities.supports1080p
+                                VideoQualityOption.QHD_2K -> state.capabilities.supports2k
+                                VideoQualityOption.UHD_4K -> state.capabilities.supports4k
+                            }
+                            SettingsChip(
+                                label = if (supported) q.label else "${q.label} (N/A)",
+                                active = state.settings.videoQuality == q && supported,
+                                enabled = supported,
+                                onClick = { onVideoQualityChange(q) }
+                            )
+                        }
                     }
                 }
                 DividerLine()
@@ -445,7 +493,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Codec ghi hình ưu tiên", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text("H.264 tương thích rộng · HEVC dung lượng nhẹ", color = InkSecondary, fontSize = 11.sp)
                     }
@@ -464,7 +512,9 @@ fun SettingsScreen(
                                     codec.label,
                                     color = if (active) Color.Black else InkSecondary,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -503,11 +553,11 @@ fun SettingsScreen(
                     resetTag = "settings_reset_lut_button"
                 )
                 DividerLine()
-                val isSoocOriginal = state.settings.activeSoocId == "natural" && state.settings.soocIntensity <= 0.01f
+                val isSoocOriginal = state.settings.activeSoocId == "natural" && state.activeSoocParams.isColorNeutral
                 SettingsActionWithResetRow(
                     title = "Công thức SOOC & 8 kênh HSL",
                     subtitle = if (isSoocOriginal) {
-                        "Đang ở chế độ gốc (chưa chỉnh) · ${state.customSoocRecipes.size} tự lưu"
+                        "Đang ở chế độ gốc (vẫn chỉnh tay được) · ${state.customSoocRecipes.size} tự lưu"
                     } else "Đang dùng: ${state.settings.activeSoocId} · ${state.customSoocRecipes.size} tự lưu",
                     isOriginal = isSoocOriginal,
                     onClick = onOpenSooc,
@@ -524,15 +574,25 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    ) {
                         Icon(Icons.Outlined.RestartAlt, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text("Đưa toàn bộ màu về chế độ gốc", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text("Tắt Config/Lib Patcher, 3D LUT và SOOC/HSL như chưa đụng chạm", color = InkSecondary, fontSize = 11.sp)
+                            Text("Đặt Config/Lib Patcher, 3D LUT và SOOC/HSL về trung tính 0%", color = InkSecondary, fontSize = 11.sp)
                         }
                     }
-                    Text("Về gốc", color = CinemaAmber, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Về gốc",
+                        color = CinemaAmber,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 DividerLine()
                 val cacheMb = state.cacheSizeBytes / (1024.0 * 1024.0)
@@ -545,7 +605,10 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    ) {
                         Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
                         Column {
@@ -557,7 +620,14 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Text("Dọn ngay", color = CinemaAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Dọn ngay",
+                        color = CinemaAmber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
@@ -566,22 +636,29 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
                     Text("Khung ảnh Watermark mặc định", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
                         WatermarkFrameMode.entries.forEach { mode ->
                             val active = state.settings.watermarkFrameMode == mode
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
                                     .border(0.6.dp, if (active) CinemaAmber else GlassBorder, RoundedCornerShape(8.dp))
                                     .background(if (active) CinemaAmber.copy(alpha = 0.2f) else Color.Transparent)
                                     .clickable { onSelectFrameMode(mode) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     mode.label,
                                     color = if (active) CinemaAmber else InkSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -742,8 +819,8 @@ fun MainTabPillBar(
         border = androidx.compose.foundation.BorderStroke(0.7.dp, GlassBorder)
     ) {
         Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = tab == activeTab
@@ -752,13 +829,13 @@ fun MainTabPillBar(
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (selected) CinemaAmber else Color.Transparent)
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = 15.dp, vertical = 6.dp)
                         .testTag("main_tab_${tab.name.lowercase()}")
                 ) {
                     Text(
                         text = tab.label,
                         color = if (selected) Color.Black else InkSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
@@ -890,6 +967,8 @@ private fun SettingsActionWithResetRow(
                 color = if (isOriginal) InkSecondary else CinemaAmber,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
             )
         }

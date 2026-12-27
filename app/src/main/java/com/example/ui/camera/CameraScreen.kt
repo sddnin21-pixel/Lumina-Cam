@@ -269,6 +269,8 @@ fun CameraScreen(
         state.settings.videoCodec,
         state.settings.videoDynamicRange,
         state.settings.videoBitrate,
+        state.settings.rearPhotoResolution,
+        state.settings.frontPhotoResolution,
         state.settings.recordLutToVideo,
         state.settings.waveformEnabled,
         state.settings.selectedPhysicalLensId,
@@ -309,7 +311,8 @@ fun CameraScreen(
                 viewModel.onQrDetected(qr) { targetZoom -> cameraManager.setZoomRatio(targetZoom) }
             },
             onHistogramUpdate = viewModel::updateHistogram,
-            onWaveformUpdate = viewModel::updateWaveform
+            onWaveformUpdate = viewModel::updateWaveform,
+            onPreviewBufferChanged = { w, h, rot -> glSurfaceView.updatePreviewBuffer(w, h, rot) }
         )
         viewModel.updateCapabilities(
             capabilities = result.capabilities,
@@ -318,8 +321,10 @@ fun CameraScreen(
         )
     }
 
-    // Push live GLSL parameters incl. SOOC, 8-channel HSL, False Color & Video CameraEffect grade
+    // Push live GLSL parameters incl. FilterPresets ColorMatrix, SOOC, 8-channel HSL, False Color & Video CameraEffect grade
     LaunchedEffect(
+        state.activeFilterId,
+        state.filterIntensity,
         state.libPatcher,
         state.activeProfileWarmTint,
         state.shadowSliderOffset,
@@ -335,12 +340,22 @@ fun CameraScreen(
         state.activeSoocParams,
         state.settings.soocIntensity
     ) {
+        val filterPreset = com.example.data.model.FilterPresets.findById(state.activeFilterId)
+        val filterEnabled = filterPreset.id != "original" && state.filterIntensity > 0.01f
+        val (filterMat3, filterOffset) = if (filterEnabled) {
+            com.example.data.model.FilterPresets.toGlMat3AndOffset(filterPreset, state.filterIntensity)
+        } else {
+            com.example.data.model.FilterPresets.IDENTITY_MAT3 to com.example.data.model.FilterPresets.ZERO_OFFSET
+        }
         glSurfaceView.updateRenderParams(
             GlRenderParams(
                 libPatcher = state.libPatcher,
                 warmTint = state.activeProfileWarmTint,
                 shadowOffset = state.shadowSliderOffset,
                 lutIntensity = state.settings.lutIntensity,
+                filterEnabled = filterEnabled,
+                filterMatrix = filterMat3,
+                filterOffset = filterOffset,
                 peakingEnabled = state.settings.peakingEnabled,
                 peakingSensitivity = state.settings.peakingSensitivity,
                 peakingColorRgb = state.settings.peakingColor.rgb,
@@ -359,6 +374,9 @@ fun CameraScreen(
                 warmTint = state.activeProfileWarmTint,
                 lut = state.activeLutData,
                 lutIntensity = state.settings.lutIntensity,
+                filterEnabled = filterEnabled,
+                filterMatrix = filterMat3,
+                filterOffset = filterOffset,
                 soocParams = state.activeSoocParams,
                 soocIntensity = state.settings.soocIntensity
             )
@@ -507,7 +525,7 @@ fun CameraScreen(
         ) {
             val targetRatio = state.settings.aspectRatio.ratioValue
             val sizeModifier = if (targetRatio != null) {
-                val horizontalMargin = 8.dp
+                val horizontalMargin = 4.dp
                 val availW = (maxWidth - horizontalMargin).coerceAtLeast(1.dp)
                 val availH = maxHeight.coerceAtLeast(1.dp)
                 val (fittedW, fittedH) = if (availW / availH > targetRatio) {
@@ -522,13 +540,13 @@ fun CameraScreen(
 
             Box(
                 modifier = sizeModifier
-                    .clip(RoundedCornerShape(if (targetRatio != null) 18.dp else 0.dp))
+                    .clip(RoundedCornerShape(if (targetRatio != null) 16.dp else 0.dp))
                     .background(PureBlack)
                     .onSizeChanged { viewfinderSize = it }
                     .pointerInput(state.capabilities.minZoom, state.capabilities.maxZoom) {
                         detectTransformGestures { _, _, zoomChange, _ ->
                             if (zoomChange != 1f) {
-                                val nextZoom = state.zoomRatio * zoomChange
+                                val nextZoom = latestState.zoomRatio * zoomChange
                                 viewModel.setZoomRatio(nextZoom)
                                 cameraManager.setZoomRatio(nextZoom)
                             }
@@ -589,6 +607,9 @@ fun CameraScreen(
                         viewModel.setZoomRatio(z)
                         cameraManager.setZoomRatio(z)
                     },
+                    onResetZoom = {
+                        viewModel.animateZoomTo(1f, cameraManager::setZoomRatio)
+                    },
                     onApplySuggestedPreset = viewModel::applyAiSuggestedPreset,
                     onUndoPreset = viewModel::undoAiSuggestedPreset,
                     onDismiss = viewModel::stopAiFraming
@@ -644,8 +665,8 @@ fun CameraScreen(
                         onOpenConfig = { viewModel.toggleConfigSheet(true) },
                         onToggleWatermark = viewModel::toggleWatermarkQuick,
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 10.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 8.dp, start = 8.dp, end = 8.dp)
                     )
                 }
 
@@ -774,7 +795,8 @@ fun CameraScreen(
             onToggleAiFraming = {
                 viewModel.toggleAiFraming(
                     captureSmallFrame = { cb -> cameraManager.captureSmallBitmapForAi(cb) },
-                    getLiveFrame = { cameraManager.getLatestLiveFrameBitmap(96) }
+                    getLiveFrame = { cameraManager.getLatestLiveFrameBitmap(96) },
+                    onAutoZoom = { targetZoom -> cameraManager.setZoomRatio(targetZoom) }
                 )
             },
             onSelectFilter = viewModel::selectFilter,
@@ -835,7 +857,6 @@ fun CameraScreen(
             },
             onSwitchCamera = viewModel::switchCamera,
             onOpenGallery = onOpenGallery,
-            onOpenQuickSettings = { onSelectMainTab(MainTab.SETTINGS) },
             modifier = Modifier.zIndex(10f)
         )
     }

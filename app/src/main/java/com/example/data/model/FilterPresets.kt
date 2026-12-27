@@ -114,4 +114,30 @@ object FilterPresets {
         }
         return result
     }
+
+    /**
+     * Converts Android 4x5 ColorMatrix (0..255 bias) into a column-major GLSL mat3 (9 floats)
+     * and normalized RGB vec3 offset (3 floats).
+     */
+    fun toGlMat3AndOffset(preset: FilterPreset, intensity: Float): Pair<FloatArray, FloatArray> {
+        val m = buildInterpolatedMatrix(preset, intensity)
+        val mat3ColMajor = floatArrayOf(
+            m[0], m[5], m[10],
+            m[1], m[6], m[11],
+            m[2], m[7], m[12]
+        )
+        val offsetRgb = floatArrayOf(
+            m[4] / 255f,
+            m[9] / 255f,
+            m[14] / 255f
+        )
+        return mat3ColMajor to offsetRgb
+    }
+
+    val IDENTITY_MAT3: FloatArray = floatArrayOf(
+        1f, 0f, 0f,
+        0f, 1f, 0f,
+        0f, 0f, 1f
+    )
+    val ZERO_OFFSET: FloatArray = floatArrayOf(0f, 0f, 0f)
 }

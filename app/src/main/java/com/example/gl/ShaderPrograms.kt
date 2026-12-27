@@ -11,10 +11,10 @@ object ShaderPrograms {
         attribute vec4 aPosition;
         attribute vec4 aTexCoord;
         uniform mat4 uTexMatrix;
-        uniform float uAnamorphicScaleY;
+        uniform vec2 uVertexScale;
         varying vec2 vTexCoord;
         void main() {
-            gl_Position = vec4(aPosition.x, aPosition.y * uAnamorphicScaleY, aPosition.z, aPosition.w);
+            gl_Position = vec4(aPosition.x * uVertexScale.x, aPosition.y * uVertexScale.y, aPosition.z, aPosition.w);
             vTexCoord = (uTexMatrix * aTexCoord).xy;
         }
     """
@@ -46,6 +46,10 @@ object ShaderPrograms {
         uniform float uFalseColorEnabled;
         uniform float uSkinToneWarmth;
         uniform float uSkinToneProtection;
+
+        uniform float uFilterEnabled;
+        uniform mat3 uFilterMatrix;
+        uniform vec3 uFilterOffset;
 
         ${SoocColorShader.UNIFORMS_GLSL}
 
@@ -83,6 +87,12 @@ object ShaderPrograms {
         vec3 applyColorGrade(vec3 base, vec2 uv, vec3 north, vec3 south, vec3 east, vec3 west) {
             vec3 color = base;
             vec3 blur = (north + south + east + west) * 0.25;
+
+            // Optional ColorMatrix filter preset (matched to ImagePostProcessor step 4)
+            if (uFilterEnabled > 0.5) {
+                color = clamp(uFilterMatrix * color + uFilterOffset, 0.0, 1.0);
+                blur = clamp(uFilterMatrix * blur + uFilterOffset, 0.0, 1.0);
+            }
 
             // Subtle unsharp-mask sharpness (Lib Patcher + SOOC detail)
             float totalSharp = clamp(uSharpness, 0.0, 1.0);

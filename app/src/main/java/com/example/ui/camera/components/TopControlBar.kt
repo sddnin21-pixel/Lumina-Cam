@@ -131,7 +131,7 @@ fun TopControlBar(
         modifier = modifier
             .fillMaxWidth()
             .background(PureBlack)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Surface(
             color = GlassSurface,
@@ -281,11 +281,11 @@ private fun CinemaHudTelemetryBar(
         modifier = modifier
             .fillMaxWidth()
             .background(PureBlack)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
     ) {
         Surface(
             color = CarbonMatte.copy(alpha = 0.92f),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(0.6.dp, if (isRecording) RecCrimson.copy(alpha = 0.7f) else GlassBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -295,7 +295,7 @@ private fun CinemaHudTelemetryBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 TelemetryCell("FPS", "$fpsVal", CinemaAmber)
                 Spacer(modifier = Modifier.width(10.dp))
@@ -322,13 +322,13 @@ private fun CinemaHudTelemetryBar(
             }
         }
 
-        // Secondary compact strip: Timecode + Torch + Mic + Settings
+        // Secondary compact strip: Timecode + Torch + Mic
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .padding(horizontal = 4.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(

@@ -1,18 +1,26 @@
 package com.example.ui.camera.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,44 +49,66 @@ fun GCamFloatingControls(
     onToggleWatermark: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalAlignment = Alignment.End,
+    Surface(
+        color = GlassSurface.copy(alpha = 0.86f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(0.6.dp, GlassBorder),
         modifier = modifier
     ) {
-        FloatingTogglePill(
-            label = if (hdrMode == HdrMode.HDR_PLUS) stringResource(R.string.gcam_hdr_label) else hdrMode.label,
-            sublabel = "${hdrMode.frameCount}F",
-            active = hdrMode != HdrMode.ZSL,
-            accent = CinemaAmber,
-            onClick = onCycleHdr,
-            modifier = Modifier.testTag("gcam_hdr_toggle")
-        )
-        FloatingTogglePill(
-            label = "AWB",
-            sublabel = whiteBalance.shortLabel,
-            active = whiteBalance != WhiteBalancePreset.AUTO,
-            accent = CinemaAmber,
-            onClick = onCycleAwb,
-            modifier = Modifier.testTag("gcam_awb_toggle")
-        )
-        FloatingTogglePill(
-            label = "CFG",
-            sublabel = activeProfileShort,
-            active = true,
-            accent = Color.White,
-            onClick = onOpenConfig,
-            modifier = Modifier.testTag("gcam_config_toggle")
-        )
-        FloatingTogglePill(
-            label = "LEICA",
-            sublabel = if (watermarkEnabled) "ON" else "OFF",
-            active = watermarkEnabled,
-            accent = LeicaRed,
-            onClick = onToggleWatermark,
-            modifier = Modifier.testTag("gcam_leica_frame_toggle")
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            FloatingTogglePill(
+                label = if (hdrMode == HdrMode.HDR_PLUS) stringResource(R.string.gcam_hdr_label) else hdrMode.label,
+                sublabel = "${hdrMode.frameCount}F",
+                active = hdrMode != HdrMode.ZSL,
+                accent = CinemaAmber,
+                onClick = onCycleHdr,
+                modifier = Modifier.testTag("gcam_hdr_toggle")
+            )
+            CapsuleDivider()
+            FloatingTogglePill(
+                label = "AWB",
+                sublabel = whiteBalance.shortLabel,
+                active = whiteBalance != WhiteBalancePreset.AUTO,
+                accent = CinemaAmber,
+                onClick = onCycleAwb,
+                modifier = Modifier.testTag("gcam_awb_toggle")
+            )
+            CapsuleDivider()
+            FloatingTogglePill(
+                label = "CFG",
+                sublabel = activeProfileShort,
+                active = true,
+                accent = Color.White,
+                onClick = onOpenConfig,
+                modifier = Modifier.testTag("gcam_config_toggle")
+            )
+            CapsuleDivider()
+            FloatingTogglePill(
+                label = "LEICA",
+                sublabel = if (watermarkEnabled) "ON" else "OFF",
+                active = watermarkEnabled,
+                accent = LeicaRed,
+                onClick = onToggleWatermark,
+                modifier = Modifier.testTag("gcam_leica_frame_toggle")
+            )
+        }
     }
+}
+
+@Composable
+private fun CapsuleDivider() {
+    Box(
+        modifier = Modifier
+            .width(0.6.dp)
+            .height(20.dp)
+            .background(GlassBorder)
+    )
 }
 
 @Composable
@@ -90,37 +120,34 @@ private fun FloatingTogglePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = if (active) accent.copy(alpha = 0.2f) else GlassSurface,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            width = 0.7.dp,
-            color = if (active) accent.copy(alpha = 0.75f) else GlassBorder
-        ),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(width = 58.dp, height = 42.dp)
+            .minimumInteractiveComponentSize()
+            .widthIn(min = 52.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (active) accent.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = label,
-                    style = TelemetryTextStyle.copy(
-                        color = if (active) accent else TextPrimary,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 1
-                )
-                Text(
-                    text = sublabel,
-                    style = TelemetryTextStyle.copy(
-                        color = TextPrimary.copy(alpha = 0.85f),
-                        fontSize = 8.5.sp
-                    ),
-                    maxLines = 1
-                )
-            }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = label,
+                style = TelemetryTextStyle.copy(
+                    color = if (active) accent else TextPrimary,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1
+            )
+            Text(
+                text = sublabel,
+                style = TelemetryTextStyle.copy(
+                    color = TextPrimary.copy(alpha = 0.85f),
+                    fontSize = 8.sp
+                ),
+                maxLines = 1
+            )
         }
     }
 }

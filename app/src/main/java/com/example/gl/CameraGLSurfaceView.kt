@@ -53,6 +53,10 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         renderer?.setLutData(lut)
     }
 
+    fun updatePreviewBuffer(width: Int, height: Int, rotationDegrees: Int) {
+        renderer?.updateBufferGeometry(width, height, rotationDegrees)
+    }
+
     fun releaseResources() {
         val activeRenderer = renderer ?: return
         queueEvent { activeRenderer.releaseOnGlThread() }

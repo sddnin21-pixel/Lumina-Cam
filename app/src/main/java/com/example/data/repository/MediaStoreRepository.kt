@@ -49,8 +49,15 @@ class MediaStoreRepository(private val context: Context) {
         val items = mutableListOf<MediaItem>()
         items.addAll(queryImages())
         items.addAll(queryVideos())
-        items.sortedByDescending { it.dateAddedSec }
+        deduplicateGalleryItems(items)
     }
+
+    internal fun deduplicateGalleryItems(items: List<MediaItem>): List<MediaItem> =
+        items
+            .filter { it.sizeBytes > 0L }
+            .distinctBy { it.uri }
+            .distinctBy { Triple(it.isVideo, it.displayName.lowercase(Locale.US), it.sizeBytes) }
+            .sortedByDescending { maxOf(it.dateAddedSec, it.dateModifiedSec) }
 
     private fun queryImages(): List<MediaItem> {
         val result = mutableListOf<MediaItem>()
@@ -64,15 +71,16 @@ class MediaStoreRepository(private val context: Context) {
             add(MediaStore.Images.Media.DISPLAY_NAME)
             add(MediaStore.Images.Media.MIME_TYPE)
             add(MediaStore.Images.Media.DATE_ADDED)
+            add(MediaStore.Images.Media.DATE_MODIFIED)
             add(MediaStore.Images.Media.SIZE)
             add(MediaStore.Images.Media.WIDTH)
             add(MediaStore.Images.Media.HEIGHT)
         }.toTypedArray()
 
         val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.IS_PENDING} = 0 AND ${MediaStore.Images.Media.SIZE} > 0"
         } else {
-            "${MediaStore.Images.Media.DATA} LIKE ?"
+            "${MediaStore.Images.Media.DATA} LIKE ? AND ${MediaStore.Images.Media.SIZE} > 0"
         }
         val selectionArgs = arrayOf("%LuminaCam%")
 
@@ -88,6 +96,7 @@ class MediaStoreRepository(private val context: Context) {
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
                 val wCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
                 val hCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
@@ -97,6 +106,7 @@ class MediaStoreRepository(private val context: Context) {
                     val displayName = cursor.getString(nameCol) ?: "IMG_$id.jpg"
                     val uri = ContentUris.withAppendedId(collection, id)
                     val sizeBytes = cursor.getLong(sizeCol)
+                    if (sizeBytes <= 0L) continue
                     val isMotion = displayName.endsWith("MP.jpg", ignoreCase = true) &&
                         MotionPhotoMuxer.readEmbeddedVideoLength(context, uri, sizeBytes) > 0L
                     result.add(
@@ -111,7 +121,8 @@ class MediaStoreRepository(private val context: Context) {
                             height = cursor.getInt(hCol),
                             isVideo = false,
                             hasRefocusData = hasRefocusSidecar(displayName),
-                            isMotionPhoto = isMotion
+                            isMotionPhoto = isMotion,
+                            dateModifiedSec = cursor.getLong(modCol)
                         )
                     )
                 }
@@ -132,15 +143,16 @@ class MediaStoreRepository(private val context: Context) {
             MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.MIME_TYPE,
             MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.DATE_MODIFIED,
             MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.DURATION,
             MediaStore.Video.Media.WIDTH,
             MediaStore.Video.Media.HEIGHT
         )
         val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
+            "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Video.Media.IS_PENDING} = 0 AND ${MediaStore.Video.Media.SIZE} > 0"
         } else {
-            "${MediaStore.Video.Media.DATA} LIKE ?"
+            "${MediaStore.Video.Media.DATA} LIKE ? AND ${MediaStore.Video.Media.SIZE} > 0"
         }
         val selectionArgs = arrayOf("%LuminaCam%")
 
@@ -156,6 +168,7 @@ class MediaStoreRepository(private val context: Context) {
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                 val wCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
@@ -163,6 +176,8 @@ class MediaStoreRepository(private val context: Context) {
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
+                    val sizeBytes = cursor.getLong(sizeCol)
+                    if (sizeBytes <= 0L) continue
                     val uri = ContentUris.withAppendedId(collection, id)
                     result.add(
                         MediaItem(
@@ -171,11 +186,12 @@ class MediaStoreRepository(private val context: Context) {
                             displayName = cursor.getString(nameCol) ?: "VID_$id.mp4",
                             mimeType = cursor.getString(mimeCol) ?: "video/mp4",
                             dateAddedSec = cursor.getLong(dateCol),
-                            sizeBytes = cursor.getLong(sizeCol),
+                            sizeBytes = sizeBytes,
                             durationMs = cursor.getLong(durCol),
                             width = cursor.getInt(wCol),
                             height = cursor.getInt(hCol),
-                            isVideo = true
+                            isVideo = true,
+                            dateModifiedSec = cursor.getLong(modCol)
                         )
                     )
                 }
@@ -186,7 +202,7 @@ class MediaStoreRepository(private val context: Context) {
 
     suspend fun importImageToGallery(sourceUri: Uri): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val displayName = "LUMINA_IMP_$timestamp.jpg"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
@@ -237,7 +253,7 @@ class MediaStoreRepository(private val context: Context) {
         note: String = ""
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val displayName = "${displayNamePrefix}_$timestamp.jpg"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
@@ -293,9 +309,15 @@ class MediaStoreRepository(private val context: Context) {
 
     suspend fun overwriteBitmap(targetUri: Uri, bitmap: Bitmap): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            context.contentResolver.openOutputStream(targetUri, "w")?.use { out ->
+            context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
             } ?: error("Không ghi đè được ảnh")
+            runCatching {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                }
+                context.contentResolver.update(targetUri, values, null, null)
+            }
             Unit
         }
     }
@@ -611,6 +633,22 @@ class MediaStoreRepository(private val context: Context) {
             } else {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
+            // Return existing exported MP4 if already created to prevent duplicates
+            val existingUri = runCatching {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.SIZE),
+                    "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND ${MediaStore.Video.Media.SIZE} > 0",
+                    arrayOf(exportName),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        ContentUris.withAppendedId(collection, cursor.getLong(0))
+                    } else null
+                }
+            }.getOrNull()
+            if (existingUri != null) return@runCatching existingUri
+
             val destUri = context.contentResolver.insert(collection, values)
                 ?: error("Không tạo được tệp MP4 xuất ra")
             try {

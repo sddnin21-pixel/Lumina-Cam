@@ -7,6 +7,8 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import com.example.data.model.FilterPresets
 import com.example.data.model.LibPatcherParams
 import com.example.data.model.LutData3D
 import com.example.data.model.SoocParams
@@ -22,6 +24,9 @@ data class GlRenderParams(
     val warmTint: Float = 0f,
     val shadowOffset: Float = 0f,
     val lutIntensity: Float = 1f,
+    val filterEnabled: Boolean = false,
+    val filterMatrix: FloatArray = FilterPresets.IDENTITY_MAT3,
+    val filterOffset: FloatArray = FilterPresets.ZERO_OFFSET,
     val peakingEnabled: Boolean = false,
     val peakingSensitivity: Float = 0.55f,
     val peakingColorRgb: Triple<Float, Float, Float> = Triple(0.19f, 0.82f, 0.35f),
@@ -49,6 +54,12 @@ class CameraGLRenderer(
     private val texMatrix = FloatArray(16)
     private var viewportW = 1
     private var viewportH = 1
+    @Volatile
+    private var bufferW = 0
+    @Volatile
+    private var bufferH = 0
+    @Volatile
+    private var bufferRotationDeg = 90
     private var startTimeMs = System.currentTimeMillis()
 
     @Volatile
@@ -67,7 +78,7 @@ class CameraGLRenderer(
     private var aPosition = 0
     private var aTexCoord = 0
     private var uTexMatrix = 0
-    private var uAnamorphicScaleY = 0
+    private var uVertexScale = 0
     private var uCameraTexture = 0
     private var uLutTexture = 0
     private var uLutSize = 0
@@ -91,6 +102,9 @@ class CameraGLRenderer(
     private var uFalseColorEnabled = -1
     private var uSkinToneWarmth = -1
     private var uSkinToneProtection = -1
+    private var uFilterEnabled = -1
+    private var uFilterMatrix = -1
+    private var uFilterOffset = -1
 
     // SOOC / HSL uniforms
     private var uSoocEnabled = -1
@@ -124,6 +138,15 @@ class CameraGLRenderer(
         requestRenderCallback()
     }
 
+    fun updateBufferGeometry(width: Int, height: Int, rotationDegrees: Int) {
+        if (width > 0 && height > 0) {
+            bufferW = width
+            bufferH = height
+            bufferRotationDeg = rotationDegrees
+            requestRenderCallback()
+        }
+    }
+
     fun setLutData(lut: LutData3D?) {
         if (lut == null) {
             pendingLut = null
@@ -145,12 +168,15 @@ class CameraGLRenderer(
             ShaderPrograms.VERTEX_SHADER,
             ShaderPrograms.FRAGMENT_SHADER_OES
         )
-        if (programId == 0) return
+        if (programId == 0) {
+            Log.e("CameraGLRenderer", "Failed to link GLES 2.0 camera shader program")
+            return
+        }
 
         aPosition = GLES20.glGetAttribLocation(programId, "aPosition")
         aTexCoord = GLES20.glGetAttribLocation(programId, "aTexCoord")
         uTexMatrix = GLES20.glGetUniformLocation(programId, "uTexMatrix")
-        uAnamorphicScaleY = GLES20.glGetUniformLocation(programId, "uAnamorphicScaleY")
+        uVertexScale = GLES20.glGetUniformLocation(programId, "uVertexScale")
         uCameraTexture = GLES20.glGetUniformLocation(programId, "uCameraTexture")
         uLutTexture = GLES20.glGetUniformLocation(programId, "uLutTexture")
         uLutSize = GLES20.glGetUniformLocation(programId, "uLutSize")
@@ -174,6 +200,9 @@ class CameraGLRenderer(
         uFalseColorEnabled = GLES20.glGetUniformLocation(programId, "uFalseColorEnabled")
         uSkinToneWarmth = GLES20.glGetUniformLocation(programId, "uSkinToneWarmth")
         uSkinToneProtection = GLES20.glGetUniformLocation(programId, "uSkinToneProtection")
+        uFilterEnabled = GLES20.glGetUniformLocation(programId, "uFilterEnabled")
+        uFilterMatrix = GLES20.glGetUniformLocation(programId, "uFilterMatrix")
+        uFilterOffset = GLES20.glGetUniformLocation(programId, "uFilterOffset")
 
         uSoocEnabled = GLES20.glGetUniformLocation(programId, "uSoocEnabled")
         uSoocExposure = GLES20.glGetUniformLocation(programId, "uSoocExposure")
@@ -259,8 +288,15 @@ class CameraGLRenderer(
         GLES20.glUniform1f(uLutIntensity, p.lutIntensity.coerceIn(0f, 1f))
 
         GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0)
-        val scaleY = if (p.anamorphicFactor > 1.01f) (1f / p.anamorphicFactor).coerceIn(0.45f, 1f) else 1f
-        GLES20.glUniform1f(uAnamorphicScaleY, scaleY)
+        val (scaleX, scaleY) = computeVertexScale(
+            viewportW = viewportW,
+            viewportH = viewportH,
+            bufferW = bufferW,
+            bufferH = bufferH,
+            rotationDeg = bufferRotationDeg,
+            anamorphicFactor = p.anamorphicFactor
+        )
+        GLES20.glUniform2f(uVertexScale, scaleX, scaleY)
 
         GLES20.glUniform2f(uTexelSize, 1f / viewportW.toFloat(), 1f / viewportH.toFloat())
         GLES20.glUniform1f(uContrast, lp.contrast)
@@ -306,6 +342,9 @@ class CameraGLRenderer(
         if (uFalseColorEnabled >= 0) GLES20.glUniform1f(uFalseColorEnabled, if (p.falseColorEnabled) 1f else 0f)
         if (uSkinToneWarmth >= 0) GLES20.glUniform1f(uSkinToneWarmth, lp.skinToneWarmth)
         if (uSkinToneProtection >= 0) GLES20.glUniform1f(uSkinToneProtection, lp.skinToneProtection)
+        if (uFilterEnabled >= 0) GLES20.glUniform1f(uFilterEnabled, if (p.filterEnabled) 1f else 0f)
+        if (uFilterMatrix >= 0) GLES20.glUniformMatrix3fv(uFilterMatrix, 1, false, p.filterMatrix, 0)
+        if (uFilterOffset >= 0) GLES20.glUniform3fv(uFilterOffset, 1, p.filterOffset, 0)
 
         GLES20.glEnableVertexAttribArray(aPosition)
         GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 0, quadVertices)
@@ -384,4 +423,51 @@ class CameraGLRenderer(
                 put(data)
                 position(0)
             }
+
+    companion object {
+        /**
+         * Computes proportional (scaleX, scaleY) vertex multipliers so the camera buffer fills
+         * the GL viewport without stretching/squishing.
+         * - Normal mode (anamorphicFactor <= 1.01f): CENTER_CROP so the frame fills the viewport
+         *   at exact 1:1 sensor proportions.
+         * - Anamorphic de-squeeze (> 1.01f): FIT_CENTER at the de-squeezed cinema aspect ratio
+         *   with clean black bars.
+         */
+        fun computeVertexScale(
+            viewportW: Int,
+            viewportH: Int,
+            bufferW: Int,
+            bufferH: Int,
+            rotationDeg: Int,
+            anamorphicFactor: Float = 1.0f
+        ): Pair<Float, Float> {
+            if (viewportW <= 0 || viewportH <= 0 || bufferW <= 0 || bufferH <= 0) {
+                val scaleY = if (anamorphicFactor > 1.01f) {
+                    (1f / anamorphicFactor).coerceIn(0.45f, 1f)
+                } else 1f
+                return 1f to scaleY
+            }
+            val normRot = ((rotationDeg % 360) + 360) % 360
+            val isRotated = normRot == 90 || normRot == 270
+            val frameW = if (isRotated) bufferH.toFloat() else bufferW.toFloat()
+            val frameH = if (isRotated) bufferW.toFloat() else bufferH.toFloat()
+            val viewAspect = viewportW.toFloat() / viewportH.toFloat()
+            val frameAspect = frameW / frameH
+
+            return if (anamorphicFactor > 1.01f) {
+                val effectiveAspect = frameAspect * anamorphicFactor
+                if (viewAspect > effectiveAspect) {
+                    (effectiveAspect / viewAspect) to 1f
+                } else {
+                    1f to (viewAspect / effectiveAspect)
+                }
+            } else {
+                when {
+                    viewAspect > frameAspect -> 1f to (viewAspect / frameAspect)
+                    frameAspect > viewAspect -> (frameAspect / viewAspect) to 1f
+                    else -> 1f to 1f
+                }
+            }
+        }
+    }
 }

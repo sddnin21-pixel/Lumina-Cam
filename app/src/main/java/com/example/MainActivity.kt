@@ -180,6 +180,8 @@ class MainActivity : ComponentActivity() {
                                 onToggleWatermark = cameraViewModel::setWatermarkEnabled,
                                 onVideoQualityChange = cameraViewModel::setVideoQuality,
                                 onVideoFpsChange = cameraViewModel::setVideoFps,
+                                onRearPhotoResolutionChange = cameraViewModel::setRearPhotoResolution,
+                                onFrontPhotoResolutionChange = cameraViewModel::setFrontPhotoResolution,
                                 onPhysicalLensSelect = cameraViewModel::setSelectedPhysicalLensId,
                                 onToggleAstroMode = cameraViewModel::setAstroModeEnabled,
                                 onClearCache = cameraViewModel::clearCache,

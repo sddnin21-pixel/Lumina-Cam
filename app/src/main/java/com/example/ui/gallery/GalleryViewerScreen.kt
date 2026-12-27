@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.ExifMetadata
 import com.example.data.model.MainTab
@@ -155,6 +156,8 @@ fun GalleryViewerScreen(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            selectedIndex = null
+            viewModel.dismissGalleryCritique()
             viewModel.refreshGallery()
         }
     }
@@ -249,7 +252,7 @@ fun GalleryViewerScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     grouped.forEach { (dateLabel, groupItems) ->
-                        item(span = { GridItemSpan(3) }) {
+                        item(key = "header_$dateLabel", span = { GridItemSpan(3) }) {
                             Text(
                                 text = dateLabel,
                                 color = TextSecondary,
@@ -258,9 +261,18 @@ fun GalleryViewerScreen(
                                 modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 4.dp)
                             )
                         }
-                        items(groupItems, key = { it.second.id }) { (globalIdx, media) ->
+                        items(groupItems, key = { it.second.stableKey }) { (globalIdx, media) ->
                             val isLegacyLive = media.isVideo && media.displayName.startsWith("LUMINA_LIVE_")
                             val isMotion = media.isMotionPhoto
+                            val cacheKey = "${media.uri}_${media.sizeBytes}_${media.dateModifiedSec}"
+                            val imageModel = remember(cacheKey) {
+                                ImageRequest.Builder(context)
+                                    .data(media.uri)
+                                    .memoryCacheKey(cacheKey)
+                                    .diskCacheKey(cacheKey)
+                                    .crossfade(true)
+                                    .build()
+                            }
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
@@ -269,7 +281,7 @@ fun GalleryViewerScreen(
                                     .clickable { selectedIndex = globalIdx }
                             ) {
                                 AsyncImage(
-                                    model = media.uri,
+                                    model = imageModel,
                                     contentDescription = media.displayName,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -334,7 +346,7 @@ fun GalleryViewerScreen(
         return
     }
 
-    LaunchedEffect(activeItem.id, showExif) {
+    LaunchedEffect(activeItem.uri, showExif) {
         if (showExif) {
             currentExif = viewModel.loadExif(activeItem)
         }
@@ -425,6 +437,8 @@ fun GalleryViewerScreen(
                             context.startActivity(
                                 Intent.createChooser(viewModel.buildShareIntent(activeItem), shareTitle)
                             )
+                        }.onFailure {
+                            viewModel.showBanner("Không tìm thấy ứng dụng để chia sẻ tệp này")
                         }
                     },
                     modifier = Modifier.testTag("gallery_share_button")
@@ -631,12 +645,13 @@ private fun InAppVideoPlayerPage(
     isActivePage: Boolean
 ) {
     val isLivePhoto = item.displayName.startsWith("LUMINA_LIVE_")
-    var videoViewRef by remember(item.id) { mutableStateOf<VideoView?>(null) }
-    var mediaPlayerRef by remember(item.id) { mutableStateOf<MediaPlayer?>(null) }
-    var isPlaying by remember(item.id) { mutableStateOf(false) }
-    var isMuted by remember(item.id) { mutableStateOf(false) }
-    var durationMs by remember(item.id) { mutableIntStateOf(0) }
-    var positionMs by remember(item.id) { mutableIntStateOf(0) }
+    var videoViewRef by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+    var mediaPlayerRef by remember(item.uri) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(item.uri) { mutableStateOf(false) }
+    var isMuted by remember(item.uri) { mutableStateOf(false) }
+    var durationMs by remember(item.uri) { mutableIntStateOf(0) }
+    var positionMs by remember(item.uri) { mutableIntStateOf(0) }
+    var videoError by remember(item.uri) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isPlaying, isActivePage) {
         while (isPlaying && isActivePage) {
@@ -659,7 +674,7 @@ private fun InAppVideoPlayerPage(
         }
     }
 
-    DisposableEffect(item.id) {
+    DisposableEffect(item.uri) {
         onDispose {
             runCatching { videoViewRef?.stopPlayback() }
             videoViewRef = null
@@ -688,6 +703,7 @@ private fun InAppVideoPlayerPage(
                 VideoView(ctx).apply {
                     setVideoURI(item.uri)
                     setOnPreparedListener { mp ->
+                        videoError = null
                         mediaPlayerRef = mp
                         mp.isLooping = isLivePhoto
                         val vol = if (isMuted) 0f else 1f
@@ -704,11 +720,25 @@ private fun InAppVideoPlayerPage(
                             positionMs = 0
                         }
                     }
+                    setOnErrorListener { _, _, _ ->
+                        isPlaying = false
+                        videoError = "Không phát được tệp video này"
+                        true
+                    }
                     videoViewRef = this
                 }
             },
             modifier = Modifier.fillMaxSize()
         )
+        videoError?.let { err ->
+            Surface(
+                color = CarbonMatte.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Text(err, color = CinemaRed, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
+            }
+        }
 
         if (!isPlaying) {
             Surface(
@@ -804,11 +834,11 @@ private fun MotionPhotoPage(
     onExtractVideo: suspend () -> File?
 ) {
     val scope = rememberCoroutineScope()
-    var cachedVideoFile by remember(item.id) { mutableStateOf<File?>(null) }
-    var isPlayingLive by remember(item.id) { mutableStateOf(false) }
-    var isExtracting by remember(item.id) { mutableStateOf(false) }
-    var liveError by remember(item.id) { mutableStateOf<String?>(null) }
-    var videoViewRef by remember(item.id) { mutableStateOf<VideoView?>(null) }
+    var cachedVideoFile by remember(item.uri) { mutableStateOf<File?>(null) }
+    var isPlayingLive by remember(item.uri) { mutableStateOf(false) }
+    var isExtracting by remember(item.uri) { mutableStateOf(false) }
+    var liveError by remember(item.uri) { mutableStateOf<String?>(null) }
+    var videoViewRef by remember(item.uri) { mutableStateOf<VideoView?>(null) }
 
     fun toggleLivePlayback() {
         if (isPlayingLive) {
@@ -844,7 +874,7 @@ private fun MotionPhotoPage(
         }
     }
 
-    DisposableEffect(item.id) {
+    DisposableEffect(item.uri) {
         onDispose {
             runCatching { videoViewRef?.stopPlayback() }
             videoViewRef = null

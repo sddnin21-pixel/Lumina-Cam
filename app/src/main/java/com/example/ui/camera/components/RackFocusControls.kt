@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,20 +55,22 @@ fun RackFocusControls(
         border = androidx.compose.foundation.BorderStroke(0.6.dp, GlassBorder)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "RACK",
                 color = if (enabled) InkSecondary else InkSecondary.copy(alpha = 0.45f),
-                fontSize = 9.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
+                letterSpacing = 0.7.sp
             )
             // Point A
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(999.dp))
                     .border(
                         0.7.dp,
@@ -82,7 +85,7 @@ fun RackFocusControls(
                         onClick = { if (state.pointA != null) onPullToA() else onMarkA() },
                         onLongClick = onMarkA
                     )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
                     .testTag("rack_focus_a")
             ) {
                 Text(
@@ -92,15 +95,17 @@ fun RackFocusControls(
                         state.pointA != null -> CinemaAmber
                         else -> InkPrimary
                     },
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
             }
-            Text("↔", color = InkSecondary, fontSize = 11.sp)
+            Text("↔", color = InkSecondary, fontSize = 10.sp)
             // Point B
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(999.dp))
                     .border(
                         0.7.dp,
@@ -115,7 +120,7 @@ fun RackFocusControls(
                         onClick = { if (state.pointB != null) onPullToB() else onMarkB() },
                         onLongClick = onMarkB
                     )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
                     .testTag("rack_focus_b")
             ) {
                 Text(
@@ -125,25 +130,27 @@ fun RackFocusControls(
                         state.pointB != null -> CinemaAmber
                         else -> InkPrimary
                     },
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
             }
-            Spacer(Modifier.width(2.dp))
+            Spacer(Modifier.width(1.dp))
             // Duration toggle
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickable(enabled = enabled) { onCycleDuration() }
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
                     .testTag("rack_focus_duration")
             ) {
                 Text(
                     text = "${state.durationSec}s",
                     color = InkPrimary,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )

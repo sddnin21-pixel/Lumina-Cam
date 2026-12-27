@@ -11,6 +11,7 @@ import com.example.data.model.VideoCodecOption
 import com.example.data.model.VideoDynamicRangeOption
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoRigPreset
+import com.example.gl.CameraGLRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -156,5 +157,38 @@ class TierUpgradesUnitTest {
         assertEquals(0f, LibPatcherParams.NEUTRAL.saturation, 0.001f)
         assertEquals(0f, LibPatcherParams.NEUTRAL.sharpness, 0.001f)
         assertEquals(10, GCamPresets.ALL.size)
+    }
+
+    @Test
+    fun cameraGlRenderer_computeVertexScale_preventsAspectRatioDistortion() {
+        // 4:3 portrait buffer (1440x1080 rotated 90°) inside 3:4 portrait viewfinder -> exact 1:1 scale
+        val (sx43, sy43) = CameraGLRenderer.computeVertexScale(1080, 1440, 1440, 1080, 90)
+        assertEquals(1f, sx43, 0.001f)
+        assertEquals(1f, sy43, 0.001f)
+
+        // 4:3 portrait buffer inside 1:1 square viewfinder -> expands Y by 4/3 (center-crop top/bottom)
+        val (sx11, sy11) = CameraGLRenderer.computeVertexScale(1080, 1080, 1440, 1080, 90)
+        assertEquals(1f, sx11, 0.001f)
+        assertEquals(4f / 3f, sy11, 0.001f)
+
+        // 4:3 fallback buffer inside 9:16 portrait viewfinder -> expands X by 4/3 (center-crop left/right)
+        val (sx169, sy169) = CameraGLRenderer.computeVertexScale(1080, 1920, 1440, 1080, 90)
+        assertEquals(4f / 3f, sx169, 0.001f)
+        assertEquals(1f, sy169, 0.001f)
+
+        // 16:9 portrait buffer inside tall 9:18 FULL viewfinder -> expands X cleanly
+        val (sxFull, syFull) = CameraGLRenderer.computeVertexScale(1080, 2160, 1920, 1080, 90)
+        assertEquals(1.125f, sxFull, 0.001f)
+        assertEquals(1f, syFull, 0.001f)
+
+        // Anamorphic 1.33x de-squeeze on 16:9 portrait -> fits width, clean letterbox Y = 1/1.33
+        val (sxAna, syAna) = CameraGLRenderer.computeVertexScale(1080, 1920, 1920, 1080, 90, anamorphicFactor = 1.33f)
+        assertEquals(1f, sxAna, 0.001f)
+        assertEquals(1f / 1.33f, syAna, 0.005f)
+
+        // Uninitialized buffer dimensions -> safe neutral fallback
+        val (sx0, sy0) = CameraGLRenderer.computeVertexScale(1080, 1440, 0, 0, 90)
+        assertEquals(1f, sx0, 0.001f)
+        assertEquals(1f, sy0, 0.001f)
     }
 }

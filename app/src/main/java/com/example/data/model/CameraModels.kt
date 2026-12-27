@@ -158,9 +158,26 @@ enum class WhiteBalancePreset(
     FLUORESCENT(R.string.wb_fluorescent, "4000K", 3, 4000)
 }
 
-enum class VideoQualityOption(val label: String) {
-    FHD_1080P("1080p"),
-    UHD_4K("4K")
+enum class RearPhotoResolutionOption(val label: String, val targetMp: Int?) {
+    AUTO("Tự động", null),
+    MP_12("12MP", 12),
+    MP_50("50MP", 50),
+    MP_108("108MP", 108)
+}
+
+enum class FrontPhotoResolutionOption(val label: String, val targetMp: Int?) {
+    AUTO("Tự động", null),
+    MP_8("8MP", 8),
+    MP_12("12MP", 12),
+    MP_50("50MP", 50)
+}
+
+enum class VideoQualityOption(val label: String, val approxBitrateMbps: Float) {
+    SD_480P("480p", 5f),
+    HD_720P("720p", 10f),
+    FHD_1080P("1080p", 22f),
+    QHD_2K("2K", 36f),
+    UHD_4K("4K", 55f)
 }
 
 enum class VideoFpsOption(val fps: Int, val label: String) {
@@ -214,6 +231,7 @@ data class AiFramingState(
     val targetOffsetX: Float = 0f,
     val targetOffsetY: Float = 0f,
     val isAligned: Boolean = false,
+    val autoZoomApplied: Boolean = false,
     val previousSoocId: String? = null,
     val errorText: String? = null
 )
@@ -249,10 +267,16 @@ data class CameraCapabilities(
     val supportsHdrExtension: Boolean = false,
     val supportsBokehExtension: Boolean = false,
     val supportsNightExtension: Boolean = false,
+    val supports480p: Boolean = true,
+    val supports720p: Boolean = true,
+    val supports1080p: Boolean = true,
+    val supports2k: Boolean = false,
     val supports4k: Boolean = false,
     val supports60fps: Boolean = false,
     val supports120fps: Boolean = false,
     val supportsHlg10Bit: Boolean = false,
+    val supportedRearPhotoResolutions: Set<RearPhotoResolutionOption> = setOf(RearPhotoResolutionOption.AUTO),
+    val supportedFrontPhotoResolutions: Set<FrontPhotoResolutionOption> = setOf(FrontPhotoResolutionOption.AUTO),
     val physicalLensIds: List<PhysicalLensInfo> = emptyList(),
     val isoRange: Range<Int>? = null,
     val exposureTimeRangeNs: Range<Long>? = null,
@@ -299,6 +323,8 @@ data class CameraSettings(
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val videoFps: VideoFpsOption = VideoFpsOption.FPS_30,
     val videoCodec: VideoCodecOption = VideoCodecOption.H264,
+    val rearPhotoResolution: RearPhotoResolutionOption = RearPhotoResolutionOption.AUTO,
+    val frontPhotoResolution: FrontPhotoResolutionOption = FrontPhotoResolutionOption.AUTO,
     val enableRaw: Boolean = false,
     val enableMirrorless: Boolean = false,
     val enableHiRes: Boolean = false,
@@ -364,8 +390,12 @@ data class MediaItem(
     val height: Int = 0,
     val isVideo: Boolean = false,
     val hasRefocusData: Boolean = false,
-    val isMotionPhoto: Boolean = false
-)
+    val isMotionPhoto: Boolean = false,
+    val dateModifiedSec: Long = 0L
+) {
+    val stableKey: String
+        get() = "${if (isVideo) "v" else "i"}_$id"
+}
 
 data class ExifMetadata(
     val resolution: String = "—",

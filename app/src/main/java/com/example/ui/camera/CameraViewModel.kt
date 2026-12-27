@@ -67,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -187,11 +188,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private val galleryRefreshSeq = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun refreshGallery() {
+        val seq = galleryRefreshSeq.incrementAndGet()
         viewModelScope.launch {
-            val items = mediaRepo.loadGalleryItems()
-            _uiState.update {
-                it.copy(galleryItems = items, latestMedia = items.firstOrNull())
+            val items = mediaRepo.loadGalleryItems().distinctBy { it.uri }
+            if (seq == galleryRefreshSeq.get()) {
+                _uiState.update {
+                    it.copy(galleryItems = items, latestMedia = items.firstOrNull())
+                }
             }
         }
     }
@@ -213,7 +219,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             runCatching {
                 val stat = StatFs(Environment.getDataDirectory().path)
                 val freeGb = stat.availableBytes / (1024f * 1024f * 1024f)
-                val bitrateMbps = if (_uiState.value.settings.videoQuality == VideoQualityOption.UHD_4K) 55f else 22f
+                val bitrateMbps = _uiState.value.settings.videoQuality.approxBitrateMbps
                 val mbPerMin = (bitrateMbps * 60f) / 8f
                 val estMin = ((stat.availableBytes / (1024f * 1024f)) / mbPerMin).toInt().coerceAtLeast(0)
                 withContext(Dispatchers.Main) {
@@ -397,7 +403,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectSoocPreset(preset: SoocPreset) {
         _uiState.update { it.copy(activeSoocParams = preset.params) }
-        viewModelScope.launch { settingsRepo.updateActiveSoocId(preset.id) }
+        viewModelScope.launch {
+            settingsRepo.updateActiveSoocId(preset.id)
+            if (_uiState.value.settings.soocIntensity <= 0.01f) {
+                settingsRepo.updateSoocIntensity(1f)
+            }
+        }
         showBanner("Cuộn phim: ${preset.name}")
     }
 
@@ -408,6 +419,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSoocParams(params: SoocParams) {
         _uiState.update { it.copy(activeSoocParams = params.clamped()) }
+        if (_uiState.value.settings.soocIntensity <= 0.01f) {
+            viewModelScope.launch { settingsRepo.updateSoocIntensity(1f) }
+        }
     }
 
     fun saveCustomSoocRecipe(name: String) {
@@ -551,7 +565,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Doka AI Framing (4 stages w/ session token, cooldown, live tracking & cancellation) ----
     fun toggleAiFraming(
         captureSmallFrame: ((Bitmap?) -> Unit) -> Unit,
-        getLiveFrame: () -> Bitmap? = { null }
+        getLiveFrame: () -> Bitmap? = { null },
+        onAutoZoom: ((Float) -> Unit)? = null
     ) {
         val current = _uiState.value.aiFraming.stage
         if (current != AiFramingStage.OFF) {
@@ -559,13 +574,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val now = System.currentTimeMillis()
-        if (now - lastAiCallMs < 6000L) {
+        if (now - lastAiCallMs < 4000L) {
             showBanner("Đợi vài giây trước khi phân tích lại bố cục")
             return
         }
 
         val token = ++aiSessionToken
         aiFramingJob?.cancel()
+        val scanStartedMs = System.currentTimeMillis()
         _uiState.update { it.copy(aiFraming = AiFramingState(stage = AiFramingStage.ANALYZING)) }
 
         aiFramingJob = viewModelScope.launch {
@@ -634,6 +650,25 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
 
+                // Keep scanning laser animation visible briefly so users see clear visual feedback
+                val elapsedScanMs = System.currentTimeMillis() - scanStartedMs
+                if (elapsedScanMs < 950L) {
+                    delay(950L - elapsedScanMs)
+                }
+                if (token != aiSessionToken || _uiState.value.aiFraming.stage != AiFramingStage.ANALYZING) {
+                    return@launch
+                }
+
+                val currentZoom = _uiState.value.zoomRatio
+                val minZoom = _uiState.value.capabilities.minZoom
+                val maxZoom = _uiState.value.capabilities.maxZoom
+                val targetZoom = advice.suggestedZoom.coerceIn(minZoom, maxZoom)
+                val shouldAutoZoom = onAutoZoom != null && (targetZoom - currentZoom) >= 0.12f
+                if (shouldAutoZoom) {
+                    animateZoomTo(targetZoom, onAutoZoom)
+                    showBanner("AI tự phóng to ${String.format(Locale.US, "%.1f×", targetZoom)}")
+                }
+
                 val initialDist = hypot(advice.targetX - advice.subjectX, advice.targetY - advice.subjectY)
                 val initialAligned = initialDist <= 0.08f && abs(_uiState.value.rollAngleDeg) <= 4.0f
                 _uiState.update { st ->
@@ -648,17 +683,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                                 targetY = advice.targetY,
                                 targetOffsetX = advice.targetX - advice.subjectX,
                                 targetOffsetY = advice.targetY - advice.subjectY,
-                                isAligned = initialAligned
+                                isAligned = initialAligned,
+                                autoZoomApplied = shouldAutoZoom
                             )
                         )
                     } else st
                 }
 
-                // Live GUIDING subject tracking (~3 fps for ~3.6s) before advancing to LOCKED_ZOOM
+                // Live GUIDING subject tracking (~3 fps for ~2.6s) before advancing to LOCKED_ZOOM
                 val guidingStart = System.currentTimeMillis()
                 while (token == aiSessionToken &&
                     _uiState.value.aiFraming.stage == AiFramingStage.GUIDING &&
-                    System.currentTimeMillis() - guidingStart < 3600L
+                    System.currentTimeMillis() - guidingStart < 2600L
                 ) {
                     delay(330L)
                     if (token != aiSessionToken || _uiState.value.aiFraming.stage != AiFramingStage.GUIDING) break
@@ -694,7 +730,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.LOCKED_ZOOM))
                     } else st
                 }
-                delay(2600L)
+                delay(2000L)
                 _uiState.update { st ->
                     if (token == aiSessionToken && st.aiFraming.stage == AiFramingStage.LOCKED_ZOOM) {
                         st.copy(aiFraming = st.aiFraming.copy(stage = AiFramingStage.SUGGESTION))
@@ -973,8 +1009,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 libPatcher = LibPatcherParams.NEUTRAL,
                 activeProfileWarmTint = 0f,
                 shadowSliderOffset = 0f,
-                activeFilterId = "original",
-                showConfigSheet = false
+                activeFilterId = "original"
             )
         }
         viewModelScope.launch {
@@ -982,7 +1017,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             settingsRepo.updateHdrMode(HdrMode.ZSL)
             settingsRepo.updateDefaultFilter("original", 1f)
         }
-        showBanner("Đã đưa Config & Lib Patcher về chế độ gốc")
+        showBanner("Đã đưa Config & Lib Patcher về chế độ gốc (vẫn chỉnh tay được)")
     }
 
     fun resetLutToOriginal() {
@@ -996,13 +1031,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetSoocToOriginal() {
         _uiState.update {
-            it.copy(activeSoocParams = SoocParams())
+            it.copy(activeSoocParams = SoocParams.NEUTRAL)
         }
         viewModelScope.launch {
             settingsRepo.updateActiveSoocId("natural")
-            settingsRepo.updateSoocIntensity(0f)
+            settingsRepo.updateSoocIntensity(1f)
         }
-        showBanner("Đã đưa SOOC & 8 kênh HSL về chế độ gốc")
+        showBanner("Đã đưa SOOC & 8 kênh HSL về trung tính 0% (vẫn chỉnh tay được)")
     }
 
     fun resetAllLooksToOriginal() {
@@ -1013,7 +1048,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 shadowSliderOffset = 0f,
                 activeFilterId = "original",
                 activeLutData = null,
-                activeSoocParams = SoocParams()
+                activeSoocParams = SoocParams.NEUTRAL
             )
         }
         viewModelScope.launch {
@@ -1023,9 +1058,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             settingsRepo.updateActiveLutId(com.example.data.model.BuiltInLuts.ID_NONE)
             settingsRepo.updateLutIntensity(1f)
             settingsRepo.updateActiveSoocId("natural")
-            settingsRepo.updateSoocIntensity(0f)
+            settingsRepo.updateSoocIntensity(1f)
         }
-        showBanner("Đã đưa toàn bộ Config, LUT & SOOC về chế độ gốc")
+        showBanner("Đã đưa toàn bộ Config, LUT & SOOC về trung tính gốc")
     }
 
     fun importConfigJson(uri: Uri) {
@@ -1068,6 +1103,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val lutData = configRepo.resolveLutData(lutId)
             settingsRepo.updateActiveLutId(lutId)
+            if (lutData != null && _uiState.value.settings.lutIntensity <= 0.01f) {
+                settingsRepo.updateLutIntensity(1f)
+            }
             _uiState.update { it.copy(activeLutData = lutData) }
             showBanner(if (lutData != null) "LUT: ${lutData.name}" else "Đã tắt 3D LUT")
         }
@@ -1399,6 +1437,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setVideoQuality(quality: VideoQualityOption) = viewModelScope.launch {
         settingsRepo.updateVideoQuality(quality)
         refreshStorageInfo()
+    }
+    fun setRearPhotoResolution(resolution: com.example.data.model.RearPhotoResolutionOption) = viewModelScope.launch {
+        settingsRepo.updateRearPhotoResolution(resolution)
+        showBanner("Độ phân giải cam sau: ${resolution.label}")
+    }
+    fun setFrontPhotoResolution(resolution: com.example.data.model.FrontPhotoResolutionOption) = viewModelScope.launch {
+        settingsRepo.updateFrontPhotoResolution(resolution)
+        showBanner("Độ phân giải cam trước: ${resolution.label}")
     }
     fun setVideoFps(fps: VideoFpsOption) = viewModelScope.launch { settingsRepo.updateVideoFps(fps) }
     fun toggleRaw() {

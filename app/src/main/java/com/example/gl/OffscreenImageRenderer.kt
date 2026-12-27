@@ -142,7 +142,7 @@ object OffscreenImageRenderer {
             val sooc = soocParams.scaledBy(soocIntensity)
             val idMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, idMat, 0)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAnamorphicScaleY"), 1f)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uVertexScale"), 1f, 1f)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexelSize"), 1f / w.toFloat(), 1f / h.toFloat())
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uContrast"), libPatcher.contrast)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uShadowLift"), (libPatcher.shadowLift + shadowOffset * 0.45f).coerceIn(0f, 1f))
@@ -185,6 +185,12 @@ object OffscreenImageRenderer {
             if (swLoc >= 0) GLES20.glUniform1f(swLoc, libPatcher.skinToneWarmth)
             val spLoc = GLES20.glGetUniformLocation(program, "uSkinToneProtection")
             if (spLoc >= 0) GLES20.glUniform1f(spLoc, libPatcher.skinToneProtection)
+            val feLoc = GLES20.glGetUniformLocation(program, "uFilterEnabled")
+            if (feLoc >= 0) GLES20.glUniform1f(feLoc, 0f)
+            val fmLoc = GLES20.glGetUniformLocation(program, "uFilterMatrix")
+            if (fmLoc >= 0) GLES20.glUniformMatrix3fv(fmLoc, 1, false, com.example.data.model.FilterPresets.IDENTITY_MAT3, 0)
+            val foLoc = GLES20.glGetUniformLocation(program, "uFilterOffset")
+            if (foLoc >= 0) GLES20.glUniform3fv(foLoc, 1, com.example.data.model.FilterPresets.ZERO_OFFSET, 0)
 
             val verts = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
                 put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))

@@ -69,18 +69,18 @@ fun ModeCarousel(
                             onSelectMode(mode)
                         }
                     }
-                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
                     .testTag("mode_${mode.name.lowercase()}")
             ) {
                 Text(
                     text = stringResource(mode.labelRes),
                     color = color,
                     fontSize = 11.5.sp,
-                    letterSpacing = 0.9.sp,
+                    letterSpacing = 0.85.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Box(
                     modifier = Modifier
                         .size(4.dp)

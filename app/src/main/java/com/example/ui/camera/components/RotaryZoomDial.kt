@@ -13,8 +13,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +36,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +51,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +75,7 @@ import kotlin.math.sin
 /**
  * Flagship Leica/Xiaomi/Vivo-inspired rotary focal-length zoom dial.
  * - Collapsed: sleek focal-length pills (16mm / 23mm / 48mm / 75mm / 120mm) supporting tap to
- *   smooth-zoom, horizontal swipe to expand & scrub the curved wheel, and long-press toggle.
+ *   smooth-zoom, continuous horizontal swipe to expand & scrub the curved wheel, and long-press toggle.
  * - Expanded: curved arc ruler wheel with dense radial tick marks, focal callouts,
  *   logarithmic drag sensitivity, and tactile CLOCK_TICK haptics per detent.
  */
@@ -84,12 +91,25 @@ fun RotaryZoomControl(
     onSelectPreset: (Float) -> Unit,
     onZoomChange: (Float) -> Unit,
     onToggleExpanded: () -> Unit,
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
     val safeMin = minZoom.coerceAtLeast(0.1f)
     val safeMax = maxZoom.coerceAtLeast(safeMin + 0.2f)
     val clampedZoom = zoomRatio.coerceIn(safeMin, safeMax)
     val eqMm = (clampedZoom * 23f).roundToInt()
+
+    val latestMin by rememberUpdatedState(safeMin)
+    val latestMax by rememberUpdatedState(safeMax)
+    val latestZoom by rememberUpdatedState(clampedZoom)
+    val latestExpanded by rememberUpdatedState(expanded)
+    val latestHaptic by rememberUpdatedState(hapticEnabled)
+    val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+    val latestOnToggleExpanded by rememberUpdatedState(onToggleExpanded)
+    var pillDragFrac by remember { mutableFloatStateOf(0f) }
+    var lastPillTickBucket by remember { mutableIntStateOf(0) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -110,84 +130,125 @@ fun RotaryZoomControl(
                 onClose = onToggleExpanded,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
             )
         }
 
-        // Focal-length preset pill row (tap = animated preset, drag = expand & scrub wheel)
-        Surface(
-            color = GlassSurface,
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(0.6.dp, if (expanded) CinemaAmber.copy(alpha = 0.7f) else GlassBorder),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
-                .pointerInput(safeMin, safeMax, expanded) {
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            if (!expanded) onToggleExpanded()
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            val logMin = ln(safeMin.toDouble())
-                            val logMax = ln(safeMax.toDouble())
-                            val curFrac = ((ln(clampedZoom.toDouble()) - logMin) / (logMax - logMin)).toFloat()
-                            val nextFrac = (curFrac - dragAmount / 520f).coerceIn(0f, 1f)
-                            val nextZoom = exp(logMin + nextFrac * (logMax - logMin)).toFloat()
-                            onZoomChange(nextZoom.coerceIn(safeMin, safeMax))
-                        }
-                    )
-                }
-                .testTag("rotary_zoom_pill_bar")
+                .fillMaxWidth()
+                .padding(horizontal = if (leadingContent != null || trailingContent != null) 10.dp else 0.dp, vertical = 1.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            leadingContent?.invoke()
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp)
             ) {
-                presets.forEach { preset ->
-                    val isActive = abs(clampedZoom - preset) < 0.22f
-                    val label = if (isActive && abs(clampedZoom - preset) > 0.08f) {
-                        "${eqMm}mm"
-                    } else {
-                        mapZoomToFocalMm(preset)
-                    }
-                    val scale by animateFloatAsState(
-                        targetValue = if (isActive) 1.04f else 0.96f,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "zoom_pill_scale"
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(34.dp)
-                            .widthIn(min = 42.dp)
-                            .clip(CircleShape)
-                            .background(if (isActive) AmberGold.copy(alpha = 0.24f) else Color.Transparent)
-                            .pointerInput(preset, isActive) {
-                                detectTapGestures(
-                                    onTap = {
-                                        if (isActive) {
-                                            onToggleExpanded()
-                                        } else {
-                                            onSelectPreset(preset)
+                // Focal-length preset pill row (stays mounted while expanded and uses requireUnconsumed=false
+                // so horizontal drags starting directly on any preset pill smoothly expand & scrub the wheel)
+                Surface(
+                    color = GlassSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(0.6.dp, if (expanded) CinemaAmber.copy(alpha = 0.7f) else GlassBorder),
+                    modifier = Modifier
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                    change.consume()
+                                    val logMin = ln(latestMin.toDouble())
+                                    val logMax = ln(latestMax.toDouble())
+                                    val startFrac = ((ln(latestZoom.toDouble()) - logMin) / (logMax - logMin))
+                                        .toFloat()
+                                        .coerceIn(0f, 1f)
+                                    val sensitivity = (size.width.toFloat() * 1.1f).coerceAtLeast(240f)
+                                    pillDragFrac = (startFrac - over / sensitivity).coerceIn(0f, 1f)
+                                    lastPillTickBucket = (pillDragFrac * 40f).roundToInt()
+                                    if (!latestExpanded) latestOnToggleExpanded()
+                                    val nextZoom = exp(logMin + pillDragFrac * (logMax - logMin)).toFloat()
+                                    latestOnZoomChange(nextZoom.coerceIn(latestMin, latestMax))
+                                }
+                                if (drag != null) {
+                                    horizontalDrag(drag.id) { change ->
+                                        val dx = change.positionChange().x
+                                        change.consume()
+                                        val logMin = ln(latestMin.toDouble())
+                                        val logMax = ln(latestMax.toDouble())
+                                        val sensitivity = (size.width.toFloat() * 1.1f).coerceAtLeast(240f)
+                                        pillDragFrac = (pillDragFrac - dx / sensitivity).coerceIn(0f, 1f)
+                                        val bucket = (pillDragFrac * 40f).roundToInt()
+                                        if (bucket != lastPillTickBucket && latestHaptic) {
+                                            lastPillTickBucket = bucket
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                         }
-                                    },
-                                    onLongPress = { onToggleExpanded() }
+                                        val nextZoom = exp(logMin + pillDragFrac * (logMax - logMin)).toFloat()
+                                        latestOnZoomChange(nextZoom.coerceIn(latestMin, latestMax))
+                                    }
+                                }
+                            }
+                        }
+                        .testTag("rotary_zoom_pill_bar")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        presets.forEach { preset ->
+                            val isActive = abs(clampedZoom - preset) < 0.22f
+                            val label = if (isActive && abs(clampedZoom - preset) > 0.08f) {
+                                "${eqMm}mm"
+                            } else {
+                                mapZoomToFocalMm(preset)
+                            }
+                            val scale by animateFloatAsState(
+                                targetValue = if (isActive) 1.04f else 0.96f,
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                label = "zoom_pill_scale"
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .height(34.dp)
+                                    .widthIn(min = 42.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isActive) AmberGold.copy(alpha = 0.24f) else Color.Transparent)
+                                    .pointerInput(preset, isActive) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                if (isActive) {
+                                                    latestOnToggleExpanded()
+                                                } else {
+                                                    onSelectPreset(preset)
+                                                }
+                                            },
+                                            onLongPress = { latestOnToggleExpanded() }
+                                        )
+                                    }
+                                    .padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = TelemetryTextStyle.copy(
+                                        fontSize = (10f * scale).sp,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isActive) AmberGold else TextPrimary
+                                    ),
+                                    modifier = Modifier.rotate(iconRotationDeg)
                                 )
                             }
-                            .padding(horizontal = 8.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            style = TelemetryTextStyle.copy(
-                                fontSize = (10f * scale).sp,
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isActive) AmberGold else TextPrimary
-                            ),
-                            modifier = Modifier.rotate(iconRotationDeg)
-                        )
+                        }
                     }
                 }
             }
+
+            trailingContent?.invoke()
         }
     }
 }
@@ -207,11 +268,26 @@ private fun RotaryArcZoomWheel(
     val logMin = remember(minZoom) { ln(minZoom.toDouble()) }
     val logMax = remember(maxZoom) { ln(maxZoom.toDouble()) }
     val currentFrac = ((ln(zoomRatio.toDouble()) - logMin) / (logMax - logMin)).toFloat().coerceIn(0f, 1f)
-    var lastTickBucket by remember { mutableIntStateOf((currentFrac * 40f).roundToInt()) }
-    var dragAccum by remember { mutableFloatStateOf(0f) }
 
-    val eqMm = (zoomRatio * 23f).roundToInt()
-    val zoomLabel = String.format(Locale.US, "%.1f×", zoomRatio)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFrac by remember { mutableFloatStateOf(currentFrac) }
+    var lastTickBucket by remember { mutableIntStateOf((currentFrac * 40f).roundToInt()) }
+
+    val latestLogMin by rememberUpdatedState(logMin)
+    val latestLogMax by rememberUpdatedState(logMax)
+    val latestMin by rememberUpdatedState(minZoom)
+    val latestMax by rememberUpdatedState(maxZoom)
+    val latestCurrentFrac by rememberUpdatedState(currentFrac)
+    val latestHaptic by rememberUpdatedState(hapticEnabled)
+    val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+
+    val displayFrac = if (isDragging) dragFrac else currentFrac
+    val displayZoom = if (isDragging) {
+        exp(logMin + dragFrac * (logMax - logMin)).toFloat().coerceIn(minZoom, maxZoom)
+    } else zoomRatio
+
+    val eqMm = (displayZoom * 23f).roundToInt()
+    val zoomLabel = String.format(Locale.US, "%.1f×", displayZoom)
 
     Surface(
         color = GlassSurface.copy(alpha = 0.94f),
@@ -254,31 +330,39 @@ private fun RotaryArcZoomWheel(
                         fontWeight = FontWeight.SemiBold
                     ),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(99.dp))
                         .clickable { onClose() }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
 
-            // Curved Leica/Xiaomi rotary arc scale
+            // Curved Leica/Xiaomi rotary arc scale with continuous, jitter-free drag
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
-                    .pointerInput(logMin, logMax, hapticEnabled) {
+                    .height(52.dp)
+                    .pointerInput(Unit) {
                         detectHorizontalDragGestures(
-                            onDragStart = { dragAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                dragAccum += dragAmount
-                                val nextFrac = (currentFrac - dragAmount / (size.width * 0.95f)).coerceIn(0f, 1f)
-                                val bucket = (nextFrac * 40f).roundToInt()
-                                if (bucket != lastTickBucket && hapticEnabled) {
+                            onDragStart = {
+                                isDragging = true
+                                dragFrac = latestCurrentFrac
+                                lastTickBucket = (dragFrac * 40f).roundToInt()
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val sensitivity = (size.width.toFloat() * 0.9f).coerceAtLeast(240f)
+                                dragFrac = (dragFrac - dragAmount / sensitivity).coerceIn(0f, 1f)
+                                val bucket = (dragFrac * 40f).roundToInt()
+                                if (bucket != lastTickBucket && latestHaptic) {
                                     lastTickBucket = bucket
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
-                                val ratio = exp(logMin + nextFrac * (logMax - logMin)).toFloat()
-                                onZoomChange(ratio.coerceIn(minZoom, maxZoom))
-                            }
+                                val ratio = exp(latestLogMin + dragFrac * (latestLogMax - latestLogMin)).toFloat()
+                                latestOnZoomChange(ratio.coerceIn(latestMin, latestMax))
+                            },
+                            onDragEnd = { isDragging = false },
+                            onDragCancel = { isDragging = false }
                         )
                     }
             ) {
@@ -308,12 +392,12 @@ private fun RotaryArcZoomWheel(
                         style = Stroke(width = 1.6f)
                     )
 
-                    // Dense rotating radial ticks centered around currentFrac
+                    // Dense rotating radial ticks centered around displayFrac
                     val totalTicks = 48
                     val visibleHalfSpan = 0.5f
                     for (i in 0..totalTicks) {
                         val tickFrac = i.toFloat() / totalTicks
-                        val rel = tickFrac - currentFrac
+                        val rel = tickFrac - displayFrac
                         if (abs(rel) > visibleHalfSpan) continue
                         val angleDeg = -90f + (rel / visibleHalfSpan) * 16f
                         val rad = Math.toRadians(angleDeg.toDouble())
@@ -342,7 +426,7 @@ private fun RotaryArcZoomWheel(
                     // Highlighted preset anchor dots on the arc
                     presets.forEach { preset ->
                         val pFrac = ((ln(preset.coerceIn(minZoom, maxZoom).toDouble()) - logMin) / (logMax - logMin)).toFloat()
-                        val rel = pFrac - currentFrac
+                        val rel = pFrac - displayFrac
                         if (abs(rel) <= visibleHalfSpan) {
                             val angleDeg = -90f + (rel / visibleHalfSpan) * 16f
                             val rad = Math.toRadians(angleDeg.toDouble())
