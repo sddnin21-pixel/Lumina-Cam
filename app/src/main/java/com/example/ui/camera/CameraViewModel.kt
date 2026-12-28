@@ -96,6 +96,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var aiFramingJob: Job? = null
     private var aiSessionToken: Long = 0L
     private var lastAiCallMs: Long = 0L
+    private val galleryRefreshSeq = java.util.concurrent.atomic.AtomicInteger(0)
 
     private class LiveCaptureSession(
         val videoFile: File,
@@ -242,16 +243,20 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val galleryRefreshSeq = java.util.concurrent.atomic.AtomicInteger(0)
-
     fun refreshGallery() {
         val seq = galleryRefreshSeq.incrementAndGet()
         viewModelScope.launch {
-            val items = mediaRepo.loadGalleryItems().distinctBy { it.uri }
-            if (seq == galleryRefreshSeq.get()) {
-                _uiState.update {
-                    it.copy(galleryItems = items, latestMedia = items.firstOrNull())
+            try {
+                val items = mediaRepo.loadGalleryItems().distinctBy { it.uri }
+                if (seq == galleryRefreshSeq.get()) {
+                    _uiState.update {
+                        it.copy(galleryItems = items, latestMedia = items.firstOrNull())
+                    }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                com.example.camera.AppCrashLogger.logError("CameraViewModel", "refreshGallery failed", t)
             }
         }
     }
