@@ -292,7 +292,11 @@ object ImagePostProcessor {
                 width = outputBitmap.width,
                 height = outputBitmap.height
             )
+        } catch (oom: OutOfMemoryError) {
+            AppCrashLogger.logError("ImagePostProcessor", "OutOfMemoryError during photo processing", oom)
+            ProcessedCaptureResult(null, "", "Không đủ bộ nhớ để xử lý ảnh độ phân giải cao")
         } catch (e: Exception) {
+            AppCrashLogger.logError("ImagePostProcessor", "Photo processing failed", e)
             ProcessedCaptureResult(null, "", e.localizedMessage ?: "Lỗi xử lý ảnh")
         } finally {
             runCatching {

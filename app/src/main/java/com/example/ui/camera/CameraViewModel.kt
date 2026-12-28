@@ -117,18 +117,60 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            val initial = settingsRepo.settingsFlow.first()
-            val builtIns = configRepo.loadBuiltInProfilesFromAssets()
-            val customs = configRepo.loadCustomProfiles()
-            val customRecipes = configRepo.loadCustomSoocRecipes()
+            val initial = runCatching { settingsRepo.settingsFlow.first() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "settings load failed", it)
+                }
+                .getOrDefault(com.example.data.model.CameraSettings())
+            val builtIns = runCatching { configRepo.loadBuiltInProfilesFromAssets() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "builtInProfiles load failed", it)
+                }
+                .getOrDefault(emptyList())
+            val customs = runCatching { configRepo.loadCustomProfiles() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "customProfiles load failed", it)
+                }
+                .getOrDefault(emptyList())
+            val customRecipes = runCatching { configRepo.loadCustomSoocRecipes() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "customSoocRecipes load failed", it)
+                }
+                .getOrDefault(emptyList())
             val activeProfile = GCamPresets.findById(initial.activeProfileId, customs, builtIns)
             val activeSooc = SoocPresets.findById(initial.activeSoocId, customRecipes)
-            val customLuts = configRepo.loadCustomLutList()
-            val customRigs = configRepo.loadCustomRigPresets()
-            val lutData = configRepo.resolveLutData(initial.activeLutId)
-            val aiCfg = aiSettingsRepo.configFlow.first()
-            val cacheBytes = configRepo.getCacheSizeBytes()
-            val audioDevs = com.example.camera.AudioDeviceHelper.listInputDevices(app)
+            val customLuts = runCatching { configRepo.loadCustomLutList() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "customLuts load failed", it)
+                }
+                .getOrDefault(emptyList())
+            val customRigs = runCatching { configRepo.loadCustomRigPresets() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "customRigs load failed", it)
+                }
+                .getOrDefault(emptyList())
+            val lutData = runCatching { configRepo.resolveLutData(initial.activeLutId) }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "lutData load failed", it)
+                }
+                .getOrNull()
+            val aiCfg = runCatching { aiSettingsRepo.configFlow.first() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "aiConfig load failed", it)
+                }
+                .getOrDefault(com.example.data.model.AiConfig())
+            val cacheBytes = runCatching { configRepo.getCacheSizeBytes() }.getOrDefault(0L)
+            val audioDevs = runCatching { com.example.camera.AudioDeviceHelper.listInputDevices(app) }
+                .onFailure { com.example.camera.AppCrashLogger.logError("CameraViewModel", "listInputDevices failed", it) }
+                .getOrDefault(emptyList())
 
             _uiState.update {
                 it.copy(
@@ -145,20 +187,32 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     customLuts = customLuts,
                     activeLutData = lutData,
                     aiConfig = aiCfg,
-                    hasApiKey = aiSettingsRepo.hasApiKey(),
-                    apiKeyMasked = aiSettingsRepo.getMaskedApiKey(),
+                    hasApiKey = runCatching { aiSettingsRepo.hasApiKey() }.getOrDefault(false),
+                    apiKeyMasked = runCatching { aiSettingsRepo.getMaskedApiKey() }.getOrDefault(""),
                     cacheSizeBytes = cacheBytes,
                     audioInputDevices = audioDevs
                 )
             }
             launch {
-                settingsRepo.settingsFlow.collect { latest ->
-                    _uiState.update { it.copy(settings = latest) }
+                try {
+                    settingsRepo.settingsFlow.collect { latest ->
+                        _uiState.update { it.copy(settings = latest) }
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "settingsFlow collect failed", t)
                 }
             }
             launch {
-                aiSettingsRepo.configFlow.collect { latestAi ->
-                    _uiState.update { it.copy(aiConfig = latestAi) }
+                try {
+                    aiSettingsRepo.configFlow.collect { latestAi ->
+                        _uiState.update { it.copy(aiConfig = latestAi) }
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    com.example.camera.AppCrashLogger.logError("CameraViewModel", "aiConfigFlow collect failed", t)
                 }
             }
         }

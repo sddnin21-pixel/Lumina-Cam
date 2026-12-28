@@ -170,6 +170,7 @@ class CameraGLRenderer(
         )
         if (programId == 0) {
             Log.e("CameraGLRenderer", "Failed to link GLES 2.0 camera shader program")
+            com.example.camera.AppCrashLogger.logError("CameraGLRenderer", "Failed to link GLES 2.0 camera shader program")
             return
         }
 
@@ -343,8 +344,8 @@ class CameraGLRenderer(
         if (uSkinToneWarmth >= 0) GLES20.glUniform1f(uSkinToneWarmth, lp.skinToneWarmth)
         if (uSkinToneProtection >= 0) GLES20.glUniform1f(uSkinToneProtection, lp.skinToneProtection)
         if (uFilterEnabled >= 0) GLES20.glUniform1f(uFilterEnabled, if (p.filterEnabled) 1f else 0f)
-        if (uFilterMatrix >= 0) GLES20.glUniformMatrix3fv(uFilterMatrix, 1, false, p.filterMatrix, 0)
-        if (uFilterOffset >= 0) GLES20.glUniform3fv(uFilterOffset, 1, p.filterOffset, 0)
+        if (uFilterMatrix >= 0 && p.filterMatrix.size >= 9) GLES20.glUniformMatrix3fv(uFilterMatrix, 1, false, p.filterMatrix, 0)
+        if (uFilterOffset >= 0 && p.filterOffset.size >= 3) GLES20.glUniform3fv(uFilterOffset, 1, p.filterOffset, 0)
 
         GLES20.glEnableVertexAttribArray(aPosition)
         GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 0, quadVertices)

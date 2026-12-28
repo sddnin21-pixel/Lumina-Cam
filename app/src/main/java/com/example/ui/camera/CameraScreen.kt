@@ -283,37 +283,46 @@ fun CameraScreen(
     ) {
         val surfaceTex = glSurfaceTexture ?: return@LaunchedEffect
         if (!isCameraReady) return@LaunchedEffect
-        val result = cameraManager.bindCamera(
-            lifecycleOwner = lifecycleOwner,
-            surfaceTexture = surfaceTex,
-            mode = state.currentMode,
-            isFrontCamera = state.isFrontCamera,
-            settings = state.settings,
-            flashMode = state.flashMode,
-            isQrPaused = {
-                val s = latestState
-                s.isCapturing ||
-                    s.countdownRemaining > 0 ||
-                    s.isRecording ||
-                    s.isRecordingLivePhoto ||
-                    s.showQuickSettings ||
-                    s.showConfigSheet ||
-                    s.showLibPatcherSheet ||
-                    s.showLutSheet ||
-                    s.showSoocSheet ||
-                    s.showCinemaAssistSheet ||
-                    s.showSlateDialog ||
-                    s.showAiConfigSheet ||
-                    s.activeTab != MainTab.CAMERA
-            },
-            isAiActive = latestState.aiFraming.stage != AiFramingStage.OFF,
-            onQrDetected = { qr ->
-                viewModel.onQrDetected(qr) { targetZoom -> cameraManager.setZoomRatio(targetZoom) }
-            },
-            onHistogramUpdate = viewModel::updateHistogram,
-            onWaveformUpdate = viewModel::updateWaveform,
-            onPreviewBufferChanged = { w, h, rot -> glSurfaceView.updatePreviewBuffer(w, h, rot) }
-        )
+        val result = try {
+            cameraManager.bindCamera(
+                lifecycleOwner = lifecycleOwner,
+                surfaceTexture = surfaceTex,
+                mode = state.currentMode,
+                isFrontCamera = state.isFrontCamera,
+                settings = state.settings,
+                flashMode = state.flashMode,
+                isQrPaused = {
+                    val s = latestState
+                    s.isCapturing ||
+                        s.countdownRemaining > 0 ||
+                        s.isRecording ||
+                        s.isRecordingLivePhoto ||
+                        s.showQuickSettings ||
+                        s.showConfigSheet ||
+                        s.showLibPatcherSheet ||
+                        s.showLutSheet ||
+                        s.showSoocSheet ||
+                        s.showCinemaAssistSheet ||
+                        s.showSlateDialog ||
+                        s.showAiConfigSheet ||
+                        s.activeTab != MainTab.CAMERA
+                },
+                isAiActive = latestState.aiFraming.stage != AiFramingStage.OFF,
+                onQrDetected = { qr ->
+                    viewModel.onQrDetected(qr) { targetZoom -> cameraManager.setZoomRatio(targetZoom) }
+                },
+                onHistogramUpdate = viewModel::updateHistogram,
+                onWaveformUpdate = viewModel::updateWaveform,
+                onPreviewBufferChanged = { w, h, rot -> glSurfaceView.updatePreviewBuffer(w, h, rot) }
+            )
+        } catch (t: Throwable) {
+            com.example.camera.AppCrashLogger.logError("CameraScreen", "bindCamera uncaught error", t)
+            CameraManager.BindResult(
+                capabilities = state.capabilities,
+                activeExtensionBadge = null,
+                fallbackMessage = "Không thể khởi tạo máy ảnh: ${t.localizedMessage ?: t.javaClass.simpleName}"
+            )
+        }
         viewModel.updateCapabilities(
             capabilities = result.capabilities,
             badge = result.activeExtensionBadge,

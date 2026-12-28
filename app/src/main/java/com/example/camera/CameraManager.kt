@@ -191,26 +191,59 @@ class CameraManager(private val context: Context) {
         }
 
         val extMgr = extensionsManager
-        val supportsBokeh = extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.BOKEH) == true
-        val supportsNight = extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.NIGHT) == true
-        val supportsHdr = extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.HDR) == true
+        val supportsBokeh = runCatching {
+            extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.BOKEH) == true
+        }.getOrElse {
+            AppCrashLogger.logError("CameraManager", "isExtensionAvailable(BOKEH) failed", it)
+            false
+        }
+        val supportsNight = runCatching {
+            extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.NIGHT) == true
+        }.getOrElse {
+            AppCrashLogger.logError("CameraManager", "isExtensionAvailable(NIGHT) failed", it)
+            false
+        }
+        val supportsHdr = runCatching {
+            extMgr?.isExtensionAvailable(resolvedBaseSelector, ExtensionMode.HDR) == true
+        }.getOrElse {
+            AppCrashLogger.logError("CameraManager", "isExtensionAvailable(HDR) failed", it)
+            false
+        }
 
         var activeBadge: String? = null
         var fallbackMsg: String? = null
 
         val targetSelector = when (mode) {
             CameraMode.PORTRAIT -> if (supportsBokeh) {
-                activeBadge = "BOKEH"
-                extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.BOKEH)
-                    ?: resolvedBaseSelector
+                val extSelector = runCatching {
+                    extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.BOKEH)
+                }.onFailure {
+                    AppCrashLogger.logError("CameraManager", "getExtensionEnabledCameraSelector(BOKEH) failed", it)
+                }.getOrNull()
+                if (extSelector != null) {
+                    activeBadge = "BOKEH"
+                    extSelector
+                } else {
+                    fallbackMsg = "Thiết bị không hỗ trợ Bokeh phần cứng — đang dùng chế độ tối ưu"
+                    resolvedBaseSelector
+                }
             } else {
                 fallbackMsg = "Thiết bị không hỗ trợ Bokeh phần cứng — đang dùng chế độ tối ưu"
                 resolvedBaseSelector
             }
             CameraMode.NIGHT -> if (supportsNight && !settings.enableAstroMode) {
-                activeBadge = "NIGHT"
-                extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.NIGHT)
-                    ?: resolvedBaseSelector
+                val extSelector = runCatching {
+                    extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.NIGHT)
+                }.onFailure {
+                    AppCrashLogger.logError("CameraManager", "getExtensionEnabledCameraSelector(NIGHT) failed", it)
+                }.getOrNull()
+                if (extSelector != null) {
+                    activeBadge = "NIGHT"
+                    extSelector
+                } else {
+                    fallbackMsg = "Thiết bị không hỗ trợ Night Extension — đang dùng gộp khung HDR+E"
+                    resolvedBaseSelector
+                }
             } else if (settings.enableAstroMode) {
                 activeBadge = "ASTRO"
                 resolvedBaseSelector
@@ -222,9 +255,17 @@ class CameraManager(private val context: Context) {
                 activeBadge = "LIVE"
                 resolvedBaseSelector
             } else if (supportsHdr) {
-                activeBadge = "HDR"
-                extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.HDR)
-                    ?: resolvedBaseSelector
+                val extSelector = runCatching {
+                    extMgr?.getExtensionEnabledCameraSelector(resolvedBaseSelector, ExtensionMode.HDR)
+                }.onFailure {
+                    AppCrashLogger.logError("CameraManager", "getExtensionEnabledCameraSelector(HDR) failed", it)
+                }.getOrNull()
+                if (extSelector != null) {
+                    activeBadge = "HDR"
+                    extSelector
+                } else {
+                    resolvedBaseSelector
+                }
             } else {
                 resolvedBaseSelector
             }
@@ -262,25 +303,30 @@ class CameraManager(private val context: Context) {
             .build()
             .also { prev ->
                 prev.setSurfaceProvider(ContextCompat.getMainExecutor(context)) { request ->
-                    val res = request.resolution
-                    surfaceTexture.setDefaultBufferSize(res.width, res.height)
-                    // Initial report assuming upright portrait display before TransformationInfo arrives.
-                    val fallbackRot = if (res.width > res.height) 90 else 0
-                    onPreviewBufferChanged(res.width, res.height, fallbackRot)
-                    request.setTransformationInfoListener(cameraExecutor) { info ->
-                        val crop = info.cropRect
-                        val w = if (crop.width() > 0) crop.width() else res.width
-                        val h = if (crop.height() > 0) crop.height() else res.height
-                        onPreviewBufferChanged(w, h, info.rotationDegrees)
-                    }
-                    previewSurface?.release()
-                    val surface = Surface(surfaceTexture)
-                    previewSurface = surface
-                    request.provideSurface(surface, cameraExecutor) { result ->
-                        if (result.surface === previewSurface) {
-                            runCatching { previewSurface?.release() }
-                            previewSurface = null
+                    try {
+                        val res = request.resolution
+                        surfaceTexture.setDefaultBufferSize(res.width, res.height)
+                        // Initial report assuming upright portrait display before TransformationInfo arrives.
+                        val fallbackRot = if (res.width > res.height) 90 else 0
+                        onPreviewBufferChanged(res.width, res.height, fallbackRot)
+                        request.setTransformationInfoListener(cameraExecutor) { info ->
+                            val crop = info.cropRect
+                            val w = if (crop.width() > 0) crop.width() else res.width
+                            val h = if (crop.height() > 0) crop.height() else res.height
+                            onPreviewBufferChanged(w, h, info.rotationDegrees)
                         }
+                        runCatching { previewSurface?.release() }
+                        val surface = Surface(surfaceTexture)
+                        previewSurface = surface
+                        request.provideSurface(surface, cameraExecutor) { result ->
+                            if (result.surface === previewSurface) {
+                                runCatching { previewSurface?.release() }
+                                previewSurface = null
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        AppCrashLogger.logError("CameraManager", "Preview surface provider failed", t)
+                        runCatching { request.willNotProvideSurface() }
                     }
                 }
             }
@@ -290,7 +336,7 @@ class CameraManager(private val context: Context) {
             else -> AspectRatio.RATIO_4_3
         }
 
-        val captureResolutionSelector = run {
+        val captureResolutionSelector = runCatching {
             ensurePhotoResolutionsInspected(provider)
             val targetSize = if (isFrontCamera) {
                 frontJpegSizes[settings.frontPhotoResolution]
@@ -310,18 +356,33 @@ class CameraManager(private val context: Context) {
             } else {
                 resolutionSelector
             }
-        }
+        }.onFailure {
+            AppCrashLogger.logError("CameraManager", "captureResolutionSelector fallback to default", it)
+        }.getOrDefault(resolutionSelector)
 
-        val captureBuilder = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            .setTargetRotation(currentTargetRotation)
-            .setResolutionSelector(captureResolutionSelector)
-            .setFlashMode(mapFlashMode(flashMode))
-        val c2Extender = androidx.camera.camera2.interop.Camera2Interop.Extender(captureBuilder)
-        if (settings.enableMirrorless && lastRawSupport != null) {
-            RawPipelineHelper.applyMirrorlessOptions(c2Extender, true, lastRawSupport)
+        val capture = runCatching {
+            val captureBuilder = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setTargetRotation(currentTargetRotation)
+                .setResolutionSelector(captureResolutionSelector)
+                .setFlashMode(mapFlashMode(flashMode))
+            val c2Extender = androidx.camera.camera2.interop.Camera2Interop.Extender(captureBuilder)
+            if (settings.enableMirrorless && lastRawSupport != null) {
+                runCatching {
+                    RawPipelineHelper.applyMirrorlessOptions(c2Extender, true, lastRawSupport)
+                }.onFailure {
+                    AppCrashLogger.logError("CameraManager", "applyMirrorlessOptions failed", it)
+                }
+            }
+            captureBuilder.build()
+        }.getOrElse { err ->
+            AppCrashLogger.logError("CameraManager", "ImageCapture.build fallback", err)
+            fallbackMsg = fallbackMsg ?: "Đang dùng độ phân giải ảnh mặc định tương thích"
+            ImageCapture.Builder()
+                .setTargetRotation(currentTargetRotation)
+                .setFlashMode(mapFlashMode(flashMode))
+                .build()
         }
-        val capture = captureBuilder.build()
         imageCapture = capture
 
         val useCaseGroupBuilder = UseCaseGroup.Builder().addUseCase(preview)
@@ -336,80 +397,105 @@ class CameraManager(private val context: Context) {
         var boundVideoEffect = false
         if (mode.isVideoGroup) {
             if (cachedVideoCaps.hasAnyEncoderProfile) {
-                // CameraX 1.5.0 exposes SD/HD/FHD/UHD (no Quality.QHD constant).
-                // For QHD_2K, prefer UHD when available or fall back cleanly to FHD/HD/SD.
-                val orderedQualities = when (settings.videoQuality) {
-                    VideoQualityOption.SD_480P -> listOf(Quality.SD, Quality.HD, Quality.FHD)
-                    VideoQualityOption.HD_720P -> listOf(Quality.HD, Quality.SD, Quality.FHD)
-                    VideoQualityOption.FHD_1080P -> listOf(Quality.FHD, Quality.HD, Quality.SD)
-                    VideoQualityOption.QHD_2K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
-                    VideoQualityOption.UHD_4K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
-                }
-                val fallbackAnchor = when (settings.videoQuality) {
-                    VideoQualityOption.SD_480P -> Quality.SD
-                    VideoQualityOption.HD_720P -> Quality.HD
-                    else -> Quality.FHD
-                }
-                val qualitySelector = QualitySelector.fromOrderedList(
-                    orderedQualities,
-                    FallbackStrategy.lowerQualityOrHigherThan(fallbackAnchor)
-                )
-                val recorderBuilder = Recorder.Builder()
-                    .setQualitySelector(qualitySelector)
-                    .setAspectRatio(targetAspectInt)
-                if (settings.videoBitrate.bps > 0) {
-                    recorderBuilder.setTargetVideoEncodingBitRate(settings.videoBitrate.bps)
-                }
-                val recorder = recorderBuilder.build()
-
-                val vcBuilder = VideoCapture.Builder(recorder)
-                    .setTargetRotation(currentTargetRotation)
-                    .setTargetFrameRate(Range(settings.videoFps.fps, settings.videoFps.fps))
-
-                if (settings.videoDynamicRange == com.example.data.model.VideoDynamicRangeOption.HLG_10BIT) {
-                    if (cachedVideoCaps.supportsHlg10Bit) {
-                        vcBuilder.setDynamicRange(androidx.camera.core.DynamicRange.HLG_10_BIT)
-                        activeBadge = "HLG 10-BIT"
-                    } else {
-                        fallbackMsg = "Thiết bị không hỗ trợ quay HLG 10-bit — đang dùng SDR 8-bit"
+                val videoBuildResult = runCatching {
+                    // CameraX 1.5.0 exposes SD/HD/FHD/UHD (no Quality.QHD constant).
+                    // For QHD_2K, prefer UHD when available or fall back cleanly to FHD/HD/SD.
+                    val orderedQualities = when (settings.videoQuality) {
+                        VideoQualityOption.SD_480P -> listOf(Quality.SD, Quality.HD, Quality.FHD)
+                        VideoQualityOption.HD_720P -> listOf(Quality.HD, Quality.SD, Quality.FHD)
+                        VideoQualityOption.FHD_1080P -> listOf(Quality.FHD, Quality.HD, Quality.SD)
+                        VideoQualityOption.QHD_2K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+                        VideoQualityOption.UHD_4K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
                     }
-                }
-                val vc = vcBuilder.build()
-                videoCapture = vc
-                useCaseGroupBuilder.addUseCase(vc)
-                boundVideo = true
-
-                if (settings.recordLutToVideo) {
-                    val proc = videoLutProcessor ?: com.example.gl.VideoLutEffectProcessor().also {
-                        videoLutProcessor = it
+                    val fallbackAnchor = when (settings.videoQuality) {
+                        VideoQualityOption.SD_480P -> Quality.SD
+                        VideoQualityOption.HD_720P -> Quality.HD
+                        else -> Quality.FHD
                     }
-                    useCaseGroupBuilder.addEffect(
-                        proc.createCameraEffect { err ->
-                            AppCrashLogger.logError("VideoLutEffect", "Effect runtime failure", err)
-                        }
+                    val qualitySelector = QualitySelector.fromOrderedList(
+                        orderedQualities,
+                        FallbackStrategy.lowerQualityOrHigherThan(fallbackAnchor)
                     )
-                    boundVideoEffect = true
+                    val recorderBuilder = Recorder.Builder()
+                        .setQualitySelector(qualitySelector)
+                        .setAspectRatio(targetAspectInt)
+                    if (settings.videoBitrate.bps > 0) {
+                        recorderBuilder.setTargetVideoEncodingBitRate(settings.videoBitrate.bps)
+                    }
+                    val recorder = recorderBuilder.build()
+
+                    val vcBuilder = VideoCapture.Builder(recorder)
+                        .setTargetRotation(currentTargetRotation)
+                        .setTargetFrameRate(Range(settings.videoFps.fps, settings.videoFps.fps))
+
+                    if (settings.videoDynamicRange == com.example.data.model.VideoDynamicRangeOption.HLG_10BIT) {
+                        if (cachedVideoCaps.supportsHlg10Bit) {
+                            vcBuilder.setDynamicRange(androidx.camera.core.DynamicRange.HLG_10_BIT)
+                            activeBadge = "HLG 10-BIT"
+                        } else {
+                            fallbackMsg = "Thiết bị không hỗ trợ quay HLG 10-bit — đang dùng SDR 8-bit"
+                        }
+                    }
+                    vcBuilder.build()
+                }.onFailure { err ->
+                    AppCrashLogger.logError("CameraManager", "VideoCapture.build failed", err)
+                }.getOrNull()
+
+                if (videoBuildResult != null) {
+                    videoCapture = videoBuildResult
+                    useCaseGroupBuilder.addUseCase(videoBuildResult)
+                    boundVideo = true
+
+                    if (settings.recordLutToVideo) {
+                        runCatching {
+                            val proc = videoLutProcessor ?: com.example.gl.VideoLutEffectProcessor().also {
+                                videoLutProcessor = it
+                            }
+                            useCaseGroupBuilder.addEffect(
+                                proc.createCameraEffect { err ->
+                                    AppCrashLogger.logError("VideoLutEffect", "Effect runtime failure", err)
+                                }
+                            )
+                            boundVideoEffect = true
+                        }.onFailure { err ->
+                            AppCrashLogger.logError("CameraManager", "addEffect(VideoLut) failed", err)
+                            fallbackMsg = "Thiết bị không hỗ trợ ghi LUT trực tiếp — đang quay video thường"
+                        }
+                    }
+                } else {
+                    videoCapture = null
+                    fallbackMsg = "Không khởi tạo được bộ quay video — thử hạ độ phân giải/FPS"
                 }
             } else {
                 videoCapture = null
                 fallbackMsg = "Thiết bị không cung cấp cấu hình mã hóa video (EncoderProfiles)"
             }
         } else if (mode == CameraMode.PHOTO && settings.enableLivePhoto && cachedVideoCaps.hasAnyEncoderProfile) {
-            val liveQualitySelector = QualitySelector.fromOrderedList(
-                listOf(Quality.HD, Quality.FHD, Quality.SD),
-                FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
-            )
-            val recorder = Recorder.Builder()
-                .setQualitySelector(liveQualitySelector)
-                .setAspectRatio(targetAspectInt)
-                .build()
-            val vc = VideoCapture.withOutput(recorder).apply {
-                targetRotation = currentTargetRotation
-            }
-            videoCapture = vc
+            val liveVc = runCatching {
+                val liveQualitySelector = QualitySelector.fromOrderedList(
+                    listOf(Quality.HD, Quality.FHD, Quality.SD),
+                    FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
+                )
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(liveQualitySelector)
+                    .setAspectRatio(targetAspectInt)
+                    .build()
+                VideoCapture.withOutput(recorder).apply {
+                    targetRotation = currentTargetRotation
+                }
+            }.onFailure { err ->
+                AppCrashLogger.logError("CameraManager", "LivePhoto VideoCapture.build failed", err)
+            }.getOrNull()
             useCaseGroupBuilder.addUseCase(capture)
-            useCaseGroupBuilder.addUseCase(vc)
-            boundVideo = true
+            if (liveVc != null) {
+                videoCapture = liveVc
+                useCaseGroupBuilder.addUseCase(liveVc)
+                boundVideo = true
+            } else {
+                videoCapture = null
+                if (activeBadge == "LIVE") activeBadge = null
+                fallbackMsg = "Thiết bị không hỗ trợ Live Photo song song — chỉ chụp ảnh tĩnh"
+            }
         } else {
             if (mode == CameraMode.PHOTO && settings.enableLivePhoto && !cachedVideoCaps.hasAnyEncoderProfile && activeBadge == "LIVE") {
                 activeBadge = null
@@ -491,7 +577,9 @@ class CameraManager(private val context: Context) {
             qrAnalyzer = null
         }
 
-        provider.unbindAll()
+        runCatching { provider.unbindAll() }.onFailure {
+            AppCrashLogger.logError("CameraManager", "unbindAll failed", it)
+        }
 
         val boundCamera = try {
             val groupWithSnapshot = if (boundVideo && mode.isVideoGroup && !boundVideoEffect && !wantsHistogram) {
@@ -558,7 +646,11 @@ class CameraManager(private val context: Context) {
 
         camera = boundCamera
         if (boundCamera != null) {
-            boundCamera.cameraControl.enableTorch(flashMode == FlashMode.TORCH && boundCamera.cameraInfo.hasFlashUnit())
+            runCatching {
+                boundCamera.cameraControl.enableTorch(flashMode == FlashMode.TORCH && boundCamera.cameraInfo.hasFlashUnit())
+            }.onFailure {
+                AppCrashLogger.logError("CameraManager", "enableTorch failed", it)
+            }
         }
 
         val capabilities = inspectCapabilities(
@@ -693,17 +785,20 @@ class CameraManager(private val context: Context) {
         val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
             ?: return
 
-        fun collectJpegSizes(selector: CameraSelector): List<Size> {
-            val info = runCatching { selector.filter(provider.availableCameraInfos).firstOrNull() }.getOrNull()
-                ?: return emptyList()
-            val camId = runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull() ?: return emptyList()
-            val chars = runCatching { camMgr.getCameraCharacteristics(camId) }.getOrNull() ?: return emptyList()
-            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
+        fun collectJpegSizes(selector: CameraSelector): List<Size> = runCatching {
+            val info = selector.filter(provider.availableCameraInfos).firstOrNull()
+                ?: return@runCatching emptyList()
+            val camId = Camera2CameraInfo.from(info).cameraId
+            val chars = camMgr.getCameraCharacteristics(camId)
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?: return@runCatching emptyList()
             val list = mutableListOf<Size>()
-            map.getOutputSizes(ImageFormat.JPEG)?.let { list.addAll(it) }
-            map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.let { list.addAll(it) }
-            return list
-        }
+            runCatching { map.getOutputSizes(ImageFormat.JPEG)?.let { list.addAll(it) } }
+            runCatching { map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.let { list.addAll(it) } }
+            list
+        }.onFailure {
+            AppCrashLogger.logError("CameraManager", "collectJpegSizes failed", it)
+        }.getOrDefault(emptyList())
 
         if (cachedRearPhotoRes == null) {
             val rearSizes = collectJpegSizes(CameraSelector.DEFAULT_BACK_CAMERA)

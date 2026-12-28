@@ -261,7 +261,7 @@ fun GalleryViewerScreen(
                                 modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 4.dp)
                             )
                         }
-                        items(groupItems, key = { it.second.stableKey }) { (globalIdx, media) ->
+                        items(groupItems, key = { it.second.uri.toString() }) { (globalIdx, media) ->
                             val isLegacyLive = media.isVideo && media.displayName.startsWith("LUMINA_LIVE_")
                             val isMotion = media.isMotionPhoto
                             val cacheKey = "${media.uri}_${media.sizeBytes}_${media.dateModifiedSec}"
@@ -339,7 +339,8 @@ fun GalleryViewerScreen(
     }
 
     // ---- DETAIL VIEWER WITH IN-APP VIDEO / LIVE PHOTO PLAYER ----
-    val safeStart = selectedIndex!!.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    val startIdx = selectedIndex ?: return
+    val safeStart = startIdx.coerceIn(0, (items.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeStart, pageCount = { items.size })
     val activeItem = items.getOrNull(pagerState.currentPage) ?: run {
         selectedIndex = null
@@ -363,7 +364,7 @@ fun GalleryViewerScreen(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val item = items[page]
+            val item = items.getOrNull(page) ?: return@HorizontalPager
             when {
                 item.isVideo -> InAppVideoPlayerPage(
                     item = item,
@@ -886,7 +887,7 @@ private fun MotionPhotoPage(
         modifier = Modifier
             .fillMaxSize()
             .background(PureBlack)
-            .pointerInput(item.id) {
+            .pointerInput(item.uri) {
                 detectTapGestures(
                     onLongPress = { toggleLivePlayback() }
                 )
@@ -981,14 +982,14 @@ private fun MotionPhotoPage(
 
 @Composable
 private fun ZoomableImagePage(item: MediaItem) {
-    var scale by remember(item.id) { mutableFloatStateOf(1f) }
-    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    var scale by remember(item.uri) { mutableFloatStateOf(1f) }
+    var offset by remember(item.uri) { mutableStateOf(Offset.Zero) }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(item.id) {
+            .pointerInput(item.uri) {
                 detectTapGestures(
                     onDoubleTap = {
                         if (scale > 1.2f) {
@@ -1000,7 +1001,7 @@ private fun ZoomableImagePage(item: MediaItem) {
                     }
                 )
             }
-            .pointerInput(item.id) {
+            .pointerInput(item.uri) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     val newScale = (scale * zoom).coerceIn(1f, 5f)
                     scale = newScale

@@ -284,7 +284,9 @@ object ShaderPrograms {
         GLES20.glDeleteShader(fragmentShader)
 
         if (linkStatus[0] == 0) {
-            Log.e(TAG, "Program link failed: ${GLES20.glGetProgramInfoLog(program)}")
+            val info = GLES20.glGetProgramInfoLog(program)
+            Log.e(TAG, "Program link failed: $info")
+            com.example.camera.AppCrashLogger.logError(TAG, "Program link failed: $info")
             GLES20.glDeleteProgram(program)
             return 0
         }
@@ -299,7 +301,9 @@ object ShaderPrograms {
         val compiled = IntArray(1)
         GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
         if (compiled[0] == 0) {
-            Log.e(TAG, "Shader compile failed: ${GLES20.glGetShaderInfoLog(shader)}")
+            val info = GLES20.glGetShaderInfoLog(shader)
+            Log.e(TAG, "Shader compile failed: $info")
+            com.example.camera.AppCrashLogger.logError(TAG, "Shader compile failed (type=$type): $info")
             GLES20.glDeleteShader(shader)
             return 0
         }

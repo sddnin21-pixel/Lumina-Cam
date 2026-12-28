@@ -216,9 +216,9 @@ class VideoLutEffectProcessor : SurfaceProcessor {
             val feLoc = GLES20.glGetUniformLocation(programId, "uFilterEnabled")
             if (feLoc >= 0) GLES20.glUniform1f(feLoc, if (p.filterEnabled) 1f else 0f)
             val fmLoc = GLES20.glGetUniformLocation(programId, "uFilterMatrix")
-            if (fmLoc >= 0) GLES20.glUniformMatrix3fv(fmLoc, 1, false, p.filterMatrix, 0)
+            if (fmLoc >= 0 && p.filterMatrix.size >= 9) GLES20.glUniformMatrix3fv(fmLoc, 1, false, p.filterMatrix, 0)
             val foLoc = GLES20.glGetUniformLocation(programId, "uFilterOffset")
-            if (foLoc >= 0) GLES20.glUniform3fv(foLoc, 1, p.filterOffset, 0)
+            if (foLoc >= 0 && p.filterOffset.size >= 3) GLES20.glUniform3fv(foLoc, 1, p.filterOffset, 0)
 
             // Never bake monitoring assists into recorded clips.
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uPeakingEnabled"), 0f)
@@ -252,13 +252,15 @@ class VideoLutEffectProcessor : SurfaceProcessor {
 
             val posLoc = GLES20.glGetAttribLocation(programId, "aPosition")
             val uvLoc = GLES20.glGetAttribLocation(programId, "aTexCoord")
-            GLES20.glEnableVertexAttribArray(posLoc)
-            GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 0, quadVerts)
-            GLES20.glEnableVertexAttribArray(uvLoc)
-            GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 0, quadUvs)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GLES20.glDisableVertexAttribArray(posLoc)
-            GLES20.glDisableVertexAttribArray(uvLoc)
+            if (posLoc >= 0 && uvLoc >= 0) {
+                GLES20.glEnableVertexAttribArray(posLoc)
+                GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 0, quadVerts)
+                GLES20.glEnableVertexAttribArray(uvLoc)
+                GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, 0, quadUvs)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glDisableVertexAttribArray(posLoc)
+                GLES20.glDisableVertexAttribArray(uvLoc)
+            }
 
             EGLExt.eglPresentationTimeANDROID(eglDisplay, outSurf, tsNs)
             EGL14.eglSwapBuffers(eglDisplay, outSurf)

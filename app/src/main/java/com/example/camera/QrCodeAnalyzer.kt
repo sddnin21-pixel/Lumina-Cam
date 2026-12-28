@@ -189,52 +189,57 @@ class QrAndFrameAnalyzer(
         val rotation = imageProxy.imageInfo.rotationDegrees
         val imgW = imageProxy.width
         val imgH = imageProxy.height
-        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
-
-        getOrCreateScanner().process(inputImage)
-            .addOnSuccessListener { barcodes ->
-                val qr = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                if (qr == null) {
-                    onQrDetected(null)
-                } else {
-                    val parsed = QrCodeActionHandler.parseQrContent(qr.rawValue.orEmpty())
-                    val mappedRect = QrCodeActionHandler.mapSensorRectToViewfinder(
-                        box = qr.boundingBox,
-                        imageWidth = imgW,
-                        imageHeight = imgH,
-                        rotationDegrees = rotation,
-                        isFrontCamera = isFrontCamera(),
-                        aspectRatio = aspectRatioProvider(),
-                        anamorphicFactor = anamorphicProvider()
-                    )
-                    onQrDetected(
-                        parsed.copy(
-                            normCenterX = mappedRect?.centerX?.coerceIn(0.08f, 0.92f),
-                            normCenterY = mappedRect?.centerY?.coerceIn(0.12f, 0.88f),
-                            normLeft = mappedRect?.left,
-                            normTop = mappedRect?.top,
-                            normRight = mappedRect?.right,
-                            normBottom = mappedRect?.bottom,
-                            boxWidthFraction = mappedRect?.widthFraction ?: 0f,
-                            timestampMs = System.currentTimeMillis()
+        try {
+            val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
+            getOrCreateScanner().process(inputImage)
+                .addOnSuccessListener { barcodes ->
+                    val qr = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                    if (qr == null) {
+                        onQrDetected(null)
+                    } else {
+                        val parsed = QrCodeActionHandler.parseQrContent(qr.rawValue.orEmpty())
+                        val mappedRect = QrCodeActionHandler.mapSensorRectToViewfinder(
+                            box = qr.boundingBox,
+                            imageWidth = imgW,
+                            imageHeight = imgH,
+                            rotationDegrees = rotation,
+                            isFrontCamera = isFrontCamera(),
+                            aspectRatio = aspectRatioProvider(),
+                            anamorphicFactor = anamorphicProvider()
                         )
-                    )
+                        onQrDetected(
+                            parsed.copy(
+                                normCenterX = mappedRect?.centerX?.coerceIn(0.08f, 0.92f),
+                                normCenterY = mappedRect?.centerY?.coerceIn(0.12f, 0.88f),
+                                normLeft = mappedRect?.left,
+                                normTop = mappedRect?.top,
+                                normRight = mappedRect?.right,
+                                normBottom = mappedRect?.bottom,
+                                boxWidthFraction = mappedRect?.widthFraction ?: 0f,
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
                 }
-            }
-            .addOnFailureListener { error ->
-                val isModuleDownloading = error is MlKitException &&
-                    (error.errorCode == MlKitException.UNAVAILABLE ||
-                        error.message?.contains("barcode module", ignoreCase = true) == true)
-                if (isModuleDownloading) {
-                    moduleReady.set(false)
-                    moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
-                    moduleInstallAttempted.set(false)
+                .addOnFailureListener { error ->
+                    val isModuleDownloading = error is MlKitException &&
+                        (error.errorCode == MlKitException.UNAVAILABLE ||
+                            error.message?.contains("barcode module", ignoreCase = true) == true)
+                    if (isModuleDownloading) {
+                        moduleReady.set(false)
+                        moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
+                        moduleInstallAttempted.set(false)
+                    }
                 }
-            }
-            .addOnCompleteListener {
-                isBusyScanning.set(false)
-                imageProxy.close()
-            }
+                .addOnCompleteListener {
+                    isBusyScanning.set(false)
+                    imageProxy.close()
+                }
+        } catch (t: Throwable) {
+            AppCrashLogger.logError("QrAndFrameAnalyzer", "ML Kit analyze failed", t)
+            isBusyScanning.set(false)
+            runCatching { imageProxy.close() }
+        }
     }
 
     fun close() {
