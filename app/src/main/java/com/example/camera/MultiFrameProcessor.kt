@@ -38,7 +38,8 @@ object MultiFrameProcessor {
         if (frames.isEmpty()) return@withContext null
         if (frames.size == 1) {
             onProgress?.invoke(1f)
-            return@withContext decodeOrientedCapped(frames.first())
+            val safeMaxDim = computeSafeSingleFrameMaxDim(frames.first())
+            return@withContext decodeOrientedCapped(frames.first(), maxDim = safeMaxDim)
         }
 
         var targetW = 0
@@ -152,10 +153,36 @@ object MultiFrameProcessor {
             }
             output
         } catch (_: OutOfMemoryError) {
-            decodeOrientedCapped(frames.first(), maxDim = 1920)
+            decodeOrientedCapped(frames.first(), maxDim = 2560)
         } catch (_: Exception) {
-            decodeOrientedCapped(frames.first(), maxDim = 1920)
+            decodeOrientedCapped(frames.first(), maxDim = computeSafeSingleFrameMaxDim(frames.first()))
         }
+    }
+
+    /**
+     * Picks the highest power-of-two safe decode target for a single JPEG frame
+     * based on remaining JVM heap so 12MP/50MP shots stay crisp without OOM.
+     */
+    fun computeSafeSingleFrameMaxDim(bytes: ByteArray, hardCapDim: Int = 8192): Int {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val w = bounds.outWidth.coerceAtLeast(1)
+        val h = bounds.outHeight.coerceAtLeast(1)
+        val largest = max(w, h)
+        val rt = Runtime.getRuntime()
+        val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+        val availBytes = (rt.maxMemory() - used).coerceAtLeast(0L)
+        // Reserve ~3.5x ARGB_8888 frame size for decode + GL grading + copy/rotate
+        var sample = 1
+        while (largest / sample > hardCapDim) sample *= 2
+        while (sample < 8) {
+            val estW = (w / sample).coerceAtLeast(1).toLong()
+            val estH = (h / sample).coerceAtLeast(1).toLong()
+            val needed = estW * estH * 4L * 7L / 2L
+            if (needed <= availBytes || largest / sample <= 2560) break
+            sample *= 2
+        }
+        return (largest / sample).coerceAtLeast(2560)
     }
 
     /**

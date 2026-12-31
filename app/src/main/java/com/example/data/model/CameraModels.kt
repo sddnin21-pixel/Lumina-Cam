@@ -37,11 +37,36 @@ enum class FlashMode {
     OFF, AUTO, ON, TORCH
 }
 
-enum class AspectRatioOption(val label: String, val ratioValue: Float?) {
-    RATIO_4_3("4:3", 3f / 4f),
-    RATIO_16_9("16:9", 9f / 16f),
-    RATIO_1_1("1:1", 1f),
-    FULL("Full", null)
+enum class AspectRatioCategory {
+    PORTRAIT, SQUARE, LANDSCAPE, CINEMA, FULL
+}
+
+enum class AspectRatioOption(
+    val label: String,
+    val ratioValue: Float?,
+    val category: AspectRatioCategory,
+    val isNativeVideoSensorRatio: Boolean = false
+) {
+    RATIO_4_3("3:4", 3f / 4f, AspectRatioCategory.PORTRAIT, isNativeVideoSensorRatio = true),
+    RATIO_16_9("9:16", 9f / 16f, AspectRatioCategory.PORTRAIT, isNativeVideoSensorRatio = true),
+    RATIO_4_5("4:5", 4f / 5f, AspectRatioCategory.PORTRAIT),
+    RATIO_2_3("2:3", 2f / 3f, AspectRatioCategory.PORTRAIT),
+    RATIO_1_1("1:1", 1f, AspectRatioCategory.SQUARE),
+    RATIO_4_3_LAND("4:3", 4f / 3f, AspectRatioCategory.LANDSCAPE),
+    RATIO_3_2("3:2", 3f / 2f, AspectRatioCategory.LANDSCAPE),
+    RATIO_16_9_LAND("16:9", 16f / 9f, AspectRatioCategory.LANDSCAPE),
+    RATIO_21_9("21:9", 21f / 9f, AspectRatioCategory.CINEMA),
+    RATIO_239_1("2.39:1", 2.39f, AspectRatioCategory.CINEMA),
+    FULL("Full", null, AspectRatioCategory.FULL, isNativeVideoSensorRatio = true);
+
+    val usesWideSensor: Boolean
+        get() = when (this) {
+            RATIO_16_9, RATIO_16_9_LAND, RATIO_21_9, RATIO_239_1, FULL -> true
+            else -> false
+        }
+
+    val needsVideoMatteFrame: Boolean
+        get() = ratioValue != null && !isNativeVideoSensorRatio
 }
 
 enum class TimerOption(val seconds: Int, val label: String) {
@@ -49,6 +74,10 @@ enum class TimerOption(val seconds: Int, val label: String) {
     SEC_3(3, "3s"),
     SEC_5(5, "5s"),
     SEC_10(10, "10s")
+}
+
+enum class TopControlMenu {
+    NONE, FLASH, ASPECT_RATIO, TIMER
 }
 
 enum class GridMode(@StringRes val labelRes: Int) {
@@ -309,6 +338,7 @@ data class ProSettings(
 
 data class CameraSettings(
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
+    val videoAspectRatio: AspectRatioOption = AspectRatioOption.RATIO_16_9,
     val gridMode: GridMode = GridMode.THIRDS,
     val showHorizonLevel: Boolean = true,
     val enableWatermark: Boolean = false,
@@ -417,6 +447,7 @@ data class CameraUiState(
     val isFrontCamera: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
     val timerOption: TimerOption = TimerOption.OFF,
+    val activeTopMenu: TopControlMenu = TopControlMenu.NONE,
     val countdownRemaining: Int = 0,
     val zoomRatio: Float = 1f,
     val showZoomDial: Boolean = false,
@@ -498,4 +529,7 @@ data class CameraUiState(
     val videoRigPresets: List<VideoRigPreset> = emptyList(),
     val astroProgress: Float = 0f,
     val thermalWarning: ThermalWarningState? = null
-)
+) {
+    val activeAspectRatio: AspectRatioOption
+        get() = if (currentMode.isVideoGroup) settings.videoAspectRatio else settings.aspectRatio
+}

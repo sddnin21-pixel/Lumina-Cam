@@ -36,7 +36,10 @@ data class VideoGradeParams(
     val filterMatrix: FloatArray = FilterPresets.IDENTITY_MAT3,
     val filterOffset: FloatArray = FilterPresets.ZERO_OFFSET,
     val soocParams: SoocParams = SoocParams(),
-    val soocIntensity: Float = 1f
+    val soocIntensity: Float = 1f,
+    val applyColorGrade: Boolean = true,
+    val cropTargetRatio: Float? = null,
+    val cropBufferRotationDeg: Int = 90
 )
 
 /**
@@ -175,11 +178,26 @@ class VideoLutEffectProcessor : SurfaceProcessor {
             val tsNs = tex.timestamp
 
             val p = params
-            syncLutTexture(p.lut)
+            val doGrade = p.applyColorGrade
+            syncLutTexture(if (doGrade) p.lut else null)
 
             GLES20.glViewport(0, 0, outW, outH)
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+
+            val scissorRect = computeMatteScissorRect(
+                outW = outW,
+                outH = outH,
+                bufferRotationDeg = p.cropBufferRotationDeg,
+                targetDisplayRatio = p.cropTargetRatio
+            )
+            if (scissorRect != null) {
+                GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+                GLES20.glScissor(scissorRect[0], scissorRect[1], scissorRect[2], scissorRect[3])
+            } else {
+                GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            }
+
             GLES20.glUseProgram(programId)
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -190,31 +208,34 @@ class VideoLutEffectProcessor : SurfaceProcessor {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTexId)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(programId, "uLutTexture"), 1)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uLutSize"), lutSize)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uLutEnabled"), if (lutTexId != 0 && lutSize > 1.5f) 1f else 0f)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uLutIntensity"), p.lutIntensity.coerceIn(0f, 1f))
+            GLES20.glUniform1f(
+                GLES20.glGetUniformLocation(programId, "uLutEnabled"),
+                if (doGrade && lutTexId != 0 && lutSize > 1.5f) 1f else 0f
+            )
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uLutIntensity"), if (doGrade) p.lutIntensity.coerceIn(0f, 1f) else 0f)
 
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(programId, "uTexMatrix"), 1, false, texMatrix, 0)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(programId, "uVertexScale"), 1f, 1f)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(programId, "uTexelSize"), 1f / outW.toFloat(), 1f / outH.toFloat())
 
-            val lp = p.libPatcher
-            val sooc = p.soocParams.scaledBy(p.soocIntensity)
+            val lp = if (doGrade) p.libPatcher else LibPatcherParams()
+            val sooc = if (doGrade) p.soocParams.scaledBy(p.soocIntensity) else SoocParams()
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uContrast"), lp.contrast)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uShadowLift"), lp.shadowLift)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uHighlightRolloff"), lp.highlightRolloff)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSaturation"), lp.saturation)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSharpness"), maxOf(lp.sharpness, sooc.sharpness))
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uVignette"), maxOf(lp.vignette, sooc.vignette))
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uFilmGrain"), maxOf(lp.filmGrain, sooc.grain))
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uWarmTint"), p.warmTint + lp.temperatureBias * 0.6f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSharpness"), if (doGrade) maxOf(lp.sharpness, sooc.sharpness) else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uVignette"), if (doGrade) maxOf(lp.vignette, sooc.vignette) else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uFilmGrain"), if (doGrade) maxOf(lp.filmGrain, sooc.grain) else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uWarmTint"), if (doGrade) p.warmTint + lp.temperatureBias * 0.6f else 0f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uTime"), (tsNs / 1_000_000_000f) % 100f)
 
             val swLoc = GLES20.glGetUniformLocation(programId, "uSkinToneWarmth")
-            if (swLoc >= 0) GLES20.glUniform1f(swLoc, lp.skinToneWarmth)
+            if (swLoc >= 0) GLES20.glUniform1f(swLoc, if (doGrade) lp.skinToneWarmth else 0f)
             val spLoc = GLES20.glGetUniformLocation(programId, "uSkinToneProtection")
-            if (spLoc >= 0) GLES20.glUniform1f(spLoc, lp.skinToneProtection)
+            if (spLoc >= 0) GLES20.glUniform1f(spLoc, if (doGrade) lp.skinToneProtection else 0f)
             val feLoc = GLES20.glGetUniformLocation(programId, "uFilterEnabled")
-            if (feLoc >= 0) GLES20.glUniform1f(feLoc, if (p.filterEnabled) 1f else 0f)
+            if (feLoc >= 0) GLES20.glUniform1f(feLoc, if (doGrade && p.filterEnabled) 1f else 0f)
             val fmLoc = GLES20.glGetUniformLocation(programId, "uFilterMatrix")
             if (fmLoc >= 0 && p.filterMatrix.size >= 9) GLES20.glUniformMatrix3fv(fmLoc, 1, false, p.filterMatrix, 0)
             val foLoc = GLES20.glGetUniformLocation(programId, "uFilterOffset")
@@ -228,16 +249,16 @@ class VideoLutEffectProcessor : SurfaceProcessor {
 
             val soocLoc = GLES20.glGetUniformLocation(programId, "uSoocEnabled")
             if (soocLoc >= 0) {
-                GLES20.glUniform1f(soocLoc, if (p.soocIntensity > 0.01f) 1f else 0f)
+                GLES20.glUniform1f(soocLoc, if (doGrade && p.soocIntensity > 0.01f) 1f else 0f)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocExposure"), sooc.exposure)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocContrast"), sooc.contrast)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocHighlights"), sooc.highlights)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocShadows"), sooc.shadows)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocWhites"), sooc.whites)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocBlacks"), sooc.blacks)
-                GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocVibrance"), sooc.vibrance + lp.vibrance * 0.5f)
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocVibrance"), if (doGrade) sooc.vibrance + lp.vibrance * 0.5f else 0f)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocTemp"), sooc.temperature)
-                GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocTint"), sooc.tint + lp.tintBias * 0.6f)
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocTint"), if (doGrade) sooc.tint + lp.tintBias * 0.6f else 0f)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocFade"), sooc.fade)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocMist"), sooc.mist)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(programId, "uSoocMicroContrast"), sooc.microContrast)
@@ -260,6 +281,10 @@ class VideoLutEffectProcessor : SurfaceProcessor {
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 GLES20.glDisableVertexAttribArray(posLoc)
                 GLES20.glDisableVertexAttribArray(uvLoc)
+            }
+
+            if (scissorRect != null) {
+                GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
             }
 
             EGLExt.eglPresentationTimeANDROID(eglDisplay, outSurf, tsNs)
@@ -389,5 +414,43 @@ class VideoLutEffectProcessor : SurfaceProcessor {
     companion object {
         private const val TAG = "VideoLutEffect"
         private const val EGL_RECORDABLE_ANDROID = 0x3142
+
+        /**
+         * Computes a centered OpenGL scissor rect [x, y, w, h] in encoder buffer space
+         * so non-native aspect ratios (e.g., 1:1, 4:5, 2.39:1, or 16:9 held portrait)
+         * receive crisp #000000 cinema matte bars matching the live viewfinder.
+         */
+        fun computeMatteScissorRect(
+            outW: Int,
+            outH: Int,
+            bufferRotationDeg: Int,
+            targetDisplayRatio: Float?
+        ): IntArray? {
+            if (targetDisplayRatio == null || targetDisplayRatio <= 0.05f || outW <= 1 || outH <= 1) {
+                return null
+            }
+            val normRot = ((bufferRotationDeg % 360) + 360) % 360
+            val isRotated = normRot == 90 || normRot == 270
+            val dispW = (if (isRotated) outH else outW).toFloat()
+            val dispH = (if (isRotated) outW else outH).toFloat()
+            val dispAspect = dispW / dispH
+            if (kotlin.math.abs(dispAspect - targetDisplayRatio) <= 0.03f) {
+                return null
+            }
+            val visDispW: Float
+            val visDispH: Float
+            if (dispAspect > targetDisplayRatio) {
+                visDispW = dispH * targetDisplayRatio
+                visDispH = dispH
+            } else {
+                visDispW = dispW
+                visDispH = dispW / targetDisplayRatio
+            }
+            val bufW = (if (isRotated) visDispH else visDispW).toInt().coerceIn(2, outW)
+            val bufH = (if (isRotated) visDispW else visDispH).toInt().coerceIn(2, outH)
+            val x = ((outW - bufW) / 2).coerceAtLeast(0)
+            val y = ((outH - bufH) / 2).coerceAtLeast(0)
+            return intArrayOf(x, y, bufW, bufH)
+        }
     }
 }

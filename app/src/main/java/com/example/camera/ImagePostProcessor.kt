@@ -97,6 +97,92 @@ object ImagePostProcessor {
 
         try {
             val sourceExif = runCatching { ExifInterface(ByteArrayInputStream(frames.first())) }.getOrNull()
+            val effectiveFrameModeEarly = when {
+                watermarkFrameMode != WatermarkFrameMode.OFF -> watermarkFrameMode
+                enableWatermark && watermarkStyle == WatermarkStyle.MATTE_BLACK -> WatermarkFrameMode.MATTE_BLACK
+                enableWatermark -> WatermarkFrameMode.WHITE
+                else -> WatermarkFrameMode.OFF
+            }
+            val needsColorFilterEarly = filterPreset.id != "original" && filterIntensity > 0.01f
+            val needsLutEarly = lut != null && lutIntensity > 0.005f
+            val needsSoocGradeEarly = soocIntensity > 0.01f && !soocParams.isColorNeutral
+            val needsLibGradeEarly = !libPatcher.isNeutral ||
+                kotlin.math.abs(warmTint) > 0.01f || kotlin.math.abs(shadowOffset) > 0.01f
+
+            // Fast lossless passthrough for high-res single-frame shots (preserves true 12MP/50MP/108MP)
+            if (frames.size == 1 && !mirrorHorizontally && !applyPortraitBokeh &&
+                effectiveFrameModeEarly == WatermarkFrameMode.OFF &&
+                !needsColorFilterEarly && !needsLutEarly && !needsSoocGradeEarly && !needsLibGradeEarly &&
+                soocParams.crop == CropOption.ORIGINAL
+            ) {
+                val rawBytes = frames.first()
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                val orientation = sourceExif?.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                ) ?: ExifInterface.ORIENTATION_NORMAL
+                val rotated = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                    orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                    orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                    orientation == ExifInterface.ORIENTATION_TRANSVERSE
+                val rawW = if (rotated) bounds.outHeight else bounds.outWidth
+                val rawH = if (rotated) bounds.outWidth else bounds.outHeight
+                val curRatio = if (rawH > 0) rawW.toFloat() / rawH.toFloat() else 0f
+                val effTargetRatio = targetAspectRatio?.let { r ->
+                    if (rawW > rawH && r < 1f) 1f / r else r
+                }
+                val ratioMatches = effTargetRatio == null || kotlin.math.abs(curRatio - effTargetRatio) <= 0.04f
+                if (rawW > 0 && rawH > 0 && ratioMatches) {
+                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+                    val displayName = "LUMINA_$timestamp.jpg"
+                    if (saveToTempFileOnly) {
+                        val tempFile = File(context.cacheDir, "motion_still_$timestamp.jpg")
+                        tempFile.writeBytes(rawBytes)
+                        return@withContext ProcessedCaptureResult(
+                            uri = null,
+                            displayName = MotionPhotoMuxer.ensureMotionPhotoFileName(displayName),
+                            tempJpegFile = tempFile,
+                            width = rawW,
+                            height = rawH
+                        )
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.WIDTH, rawW)
+                        put(MediaStore.Images.Media.HEIGHT, rawH)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.Images.Media.RELATIVE_PATH, MediaStoreRepository.ALBUM_PICTURES)
+                            put(MediaStore.Images.Media.IS_PENDING, 1)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val dir = Environment.getExternalStoragePublicDirectory(
+                                Environment.DIRECTORY_PICTURES
+                            ).resolve("LuminaCam")
+                            dir.mkdirs()
+                            @Suppress("DEPRECATION")
+                            put(MediaStore.Images.Media.DATA, dir.resolve(displayName).absolutePath)
+                        }
+                    }
+                    val uri = context.contentResolver.insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        values
+                    ) ?: return@withContext ProcessedCaptureResult(null, displayName, "Không thể tạo tệp MediaStore")
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(rawBytes)
+                    } ?: return@withContext ProcessedCaptureResult(null, displayName, "Không thể ghi dữ liệu ảnh")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        context.contentResolver.update(
+                            uri,
+                            ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                            null,
+                            null
+                        )
+                    }
+                    return@withContext ProcessedCaptureResult(uri, displayName, width = rawW, height = rawH)
+                }
+            }
 
             // 1. Stack 1 / 3 / 5 frames safely
             val stacked = MultiFrameProcessor.stackJpegFrames(

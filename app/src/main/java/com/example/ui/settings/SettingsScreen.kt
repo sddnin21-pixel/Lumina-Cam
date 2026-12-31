@@ -149,7 +149,11 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+            ) {
                 Text(
                     text = "Cài đặt",
                     color = InkPrimary,
@@ -159,7 +163,9 @@ fun SettingsScreen(
                 Text(
                     text = "Lumina Cam · Hợp nhất cài đặt nhanh & chuyên nghiệp",
                     color = InkSecondary,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
             Box(
@@ -174,7 +180,9 @@ fun SettingsScreen(
                     color = CinemaAmber,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -205,14 +213,16 @@ fun SettingsScreen(
                                 .border(0.6.dp, if (active) CinemaAmber else GlassBorder, RoundedCornerShape(8.dp))
                                 .background(if (active) CinemaAmber.copy(alpha = 0.2f) else Color.Transparent)
                                 .clickable { onGridChange(mode) }
-                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                .padding(horizontal = 2.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = stringResource(mode.labelRes),
                                 color = if (active) CinemaAmber else InkSecondary,
-                                fontSize = 10.5.sp,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                maxLines = 2
                             )
                         }
                     }
@@ -393,21 +403,6 @@ fun SettingsScreen(
                     subtitle = "Nhúng video ngắn vào ảnh JPEG chuẩn _MP.jpg (có nút xuất MP4 trong Thư viện)",
                     checked = state.settings.enableLivePhoto,
                     onCheckedChange = onToggleLivePhoto
-                )
-                DividerLine()
-                SettingsToggleRow(
-                    title = androidx.compose.ui.res.stringResource(com.example.R.string.settings_qr_scan),
-                    subtitle = androidx.compose.ui.res.stringResource(com.example.R.string.settings_qr_scan_desc),
-                    checked = state.settings.enableQrScan,
-                    onCheckedChange = onToggleQrScan
-                )
-                DividerLine()
-                SettingsToggleRow(
-                    title = "Tự động thu phóng mã QR",
-                    subtitle = "Zoom nhẹ lại gần khi mã QR quá nhỏ hoặc ở xa",
-                    checked = state.settings.enableQrAutoZoom,
-                    enabled = state.settings.enableQrScan,
-                    onCheckedChange = onToggleQrAutoZoom
                 )
                 if (state.capabilities.physicalLensIds.size > 1) {
                     DividerLine()

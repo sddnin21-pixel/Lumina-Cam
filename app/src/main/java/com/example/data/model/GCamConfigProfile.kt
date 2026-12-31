@@ -32,6 +32,11 @@ data class LibPatcherParams(
     /** 1 (ZSL), 3 (HDR+), or 5 (HDR+ Enhanced / Night) */
     val hdrFrameCount: Int = 3
 ) {
+    val isNeutral: Boolean
+        get() = contrast == 0f && shadowLift == 0f && highlightRolloff == 0f &&
+            saturation == 0f && vibrance == 0f && temperatureBias == 0f && tintBias == 0f &&
+            sharpness == 0f && vignette == 0f && filmGrain == 0f && skinToneWarmth == 0f
+
     fun clamped(): LibPatcherParams = copy(
         contrast = contrast.coerceIn(-1f, 1f),
         shadowLift = shadowLift.coerceIn(0f, 1f),

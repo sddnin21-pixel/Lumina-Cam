@@ -411,6 +411,7 @@ class ConfigProfileRepository(private val context: Context) {
 
             val settingsObj = org.json.JSONObject().apply {
                 put("aspectRatio", settings.aspectRatio.name)
+                put("videoAspectRatio", settings.videoAspectRatio.name)
                 put("gridMode", settings.gridMode.name)
                 put("showHorizonLevel", settings.showHorizonLevel)
                 put("enableWatermark", settings.enableWatermark)
@@ -487,6 +488,7 @@ class ConfigProfileRepository(private val context: Context) {
 
             val restoredSettings = com.example.data.model.CameraSettings(
                 aspectRatio = enumOrDefault(s.optString("aspectRatio"), com.example.data.model.AspectRatioOption.RATIO_4_3),
+                videoAspectRatio = enumOrDefault(s.optString("videoAspectRatio"), com.example.data.model.AspectRatioOption.RATIO_16_9),
                 gridMode = enumOrDefault(s.optString("gridMode"), com.example.data.model.GridMode.THIRDS),
                 showHorizonLevel = s.optBoolean("showHorizonLevel", true),
                 enableWatermark = s.optBoolean("enableWatermark", false),

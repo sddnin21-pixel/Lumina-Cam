@@ -29,6 +29,31 @@
     <string name="cd_play_video">Phát video</string>
     <string name="cd_ae_af_lock">Đã khóa sáng và lấy nét</string>
 
+    <!-- Top control adjustment panels -->
+    <string name="top_menu_flash_title">Đèn flash</string>
+    <string name="top_menu_aspect_ratio_title">Tỉ lệ khung hình</string>
+    <string name="top_menu_photo_ratio_title">Tỉ lệ ảnh</string>
+    <string name="top_menu_video_ratio_title">Tỉ lệ video</string>
+    <string name="top_menu_timer_title">Bộ đếm thời gian</string>
+    <string name="top_menu_close">Đóng bảng chỉnh</string>
+    <string name="ratio_cat_portrait">Dọc</string>
+    <string name="ratio_cat_square">Vuông</string>
+    <string name="ratio_cat_landscape">Ngang</string>
+    <string name="ratio_cat_cinema">Điện ảnh</string>
+    <string name="ratio_cat_full">Đầy đủ</string>
+    <string name="ratio_expand_all">Mở rộng tất cả</string>
+    <string name="ratio_collapse">Thu gọn</string>
+    <string name="ratio_video_matte_hint">Video dùng khung viền đen điện ảnh cho tỉ lệ này</string>
+    <string name="flash_off">Tắt</string>
+    <string name="flash_auto">Tự động</string>
+    <string name="flash_on">Bật</string>
+    <string name="flash_torch">Đèn pin</string>
+    <string name="aspect_full">Đầy đủ</string>
+    <string name="timer_off">Tắt</string>
+    <string name="timer_3s">3 giây</string>
+    <string name="timer_5s">5 giây</string>
+    <string name="timer_10s">10 giây</string>
+
     <!-- Unified Settings -->
     <string name="settings_title">Cài đặt</string>
     <string name="settings_grid">Lưới bố cục</string>

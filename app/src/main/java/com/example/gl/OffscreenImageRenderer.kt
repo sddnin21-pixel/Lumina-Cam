@@ -85,16 +85,45 @@ object OffscreenImageRenderer {
             if (surface == EGL14.EGL_NO_SURFACE) return source
             if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return source
 
+            val maxTexBuf = IntArray(1)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTexBuf, 0)
+            val maxTexSize = maxTexBuf[0].coerceAtLeast(2048)
+            val renderSource = if (maxOf(w, h) > maxTexSize) {
+                val ratio = maxTexSize.toFloat() / maxOf(w, h).toFloat()
+                val sw = (w * ratio).toInt().coerceAtLeast(1)
+                val sh = (h * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(source, sw, sh, true)
+            } else source
+            val rw = renderSource.width
+            val rh = renderSource.height
+            if (rw != w || rh != h) {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                EGL14.eglDestroySurface(display, surface)
+                val resizedAttribs = intArrayOf(
+                    EGL14.EGL_WIDTH, rw,
+                    EGL14.EGL_HEIGHT, rh,
+                    EGL14.EGL_NONE
+                )
+                surface = EGL14.eglCreatePbufferSurface(display, cfg, resizedAttribs, 0)
+                if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) {
+                    if (renderSource !== source) renderSource.recycle()
+                    return source
+                }
+            }
+
             program = ShaderPrograms.linkProgram(
                 ShaderPrograms.VERTEX_SHADER,
                 ShaderPrograms.FRAGMENT_SHADER_2D
             )
-            if (program == 0) return source
+            if (program == 0) {
+                if (renderSource !== source) renderSource.recycle()
+                return source
+            }
 
-            GLES20.glViewport(0, 0, w, h)
+            GLES20.glViewport(0, 0, rw, rh)
             GLES20.glUseProgram(program)
 
-            srcTex = uploadBitmap2D(source)
+            srcTex = uploadBitmap2D(renderSource)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uCameraTexture"), 0)
@@ -143,7 +172,7 @@ object OffscreenImageRenderer {
             val idMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, idMat, 0)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uVertexScale"), 1f, 1f)
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexelSize"), 1f / w.toFloat(), 1f / h.toFloat())
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexelSize"), 1f / rw.toFloat(), 1f / rh.toFloat())
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uContrast"), libPatcher.contrast)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uShadowLift"), (libPatcher.shadowLift + shadowOffset * 0.45f).coerceIn(0f, 1f))
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uHighlightRolloff"), libPatcher.highlightRolloff)
@@ -214,11 +243,13 @@ object OffscreenImageRenderer {
             GLES20.glDisableVertexAttribArray(posLoc)
             GLES20.glDisableVertexAttribArray(uvLoc)
 
-            val pixelBuf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
-            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuf)
+            val pixelBuf = ByteBuffer.allocateDirect(rw * rh * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, rw, rh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuf)
             pixelBuf.rewind()
 
-            createBitmap(w, h).apply { copyPixelsFromBuffer(pixelBuf) }
+            val result = createBitmap(rw, rh).apply { copyPixelsFromBuffer(pixelBuf) }
+            if (renderSource !== source) renderSource.recycle()
+            result
         } catch (_: Exception) {
             source
         } catch (_: OutOfMemoryError) {

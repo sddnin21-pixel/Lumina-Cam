@@ -41,6 +41,7 @@ class CameraSettingsRepository(private val context: Context) {
 
     private object Keys {
         val ASPECT_RATIO = stringPreferencesKey("aspect_ratio")
+        val VIDEO_ASPECT_RATIO = stringPreferencesKey("video_aspect_ratio")
         val GRID_MODE = stringPreferencesKey("grid_mode")
         val HORIZON_LEVEL = booleanPreferencesKey("horizon_level")
         val WATERMARK = booleanPreferencesKey("watermark")
@@ -105,6 +106,9 @@ class CameraSettingsRepository(private val context: Context) {
                 aspectRatio = runCatching {
                     AspectRatioOption.valueOf(prefs[Keys.ASPECT_RATIO] ?: AspectRatioOption.RATIO_4_3.name)
                 }.getOrDefault(AspectRatioOption.RATIO_4_3),
+                videoAspectRatio = runCatching {
+                    AspectRatioOption.valueOf(prefs[Keys.VIDEO_ASPECT_RATIO] ?: AspectRatioOption.RATIO_16_9.name)
+                }.getOrDefault(AspectRatioOption.RATIO_16_9),
                 gridMode = runCatching {
                     GridMode.valueOf(prefs[Keys.GRID_MODE] ?: GridMode.THIRDS.name)
                 }.getOrDefault(GridMode.THIRDS),
@@ -199,6 +203,9 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun updateAspectRatio(option: AspectRatioOption) =
         edit { it[Keys.ASPECT_RATIO] = option.name }
+
+    suspend fun updateVideoAspectRatio(option: AspectRatioOption) =
+        edit { it[Keys.VIDEO_ASPECT_RATIO] = option.name }
 
     suspend fun updateGridMode(mode: GridMode) =
         edit { it[Keys.GRID_MODE] = mode.name }
@@ -360,6 +367,7 @@ class CameraSettingsRepository(private val context: Context) {
 
     suspend fun restoreFromBackup(s: CameraSettings) = edit { prefs ->
         prefs[Keys.ASPECT_RATIO] = s.aspectRatio.name
+        prefs[Keys.VIDEO_ASPECT_RATIO] = s.videoAspectRatio.name
         prefs[Keys.GRID_MODE] = s.gridMode.name
         prefs[Keys.HORIZON_LEVEL] = s.showHorizonLevel
         prefs[Keys.WATERMARK] = s.enableWatermark

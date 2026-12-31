@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.video.VideoRecordEvent
@@ -71,6 +72,7 @@ import com.example.data.model.AiFramingStage
 import com.example.data.model.CameraMode
 import com.example.data.model.GCamPresets
 import com.example.data.model.MainTab
+import com.example.data.model.TopControlMenu
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoQualityOption
 import com.example.gl.CameraGLSurfaceView
@@ -93,6 +95,7 @@ import com.example.ui.camera.components.QrDetectionOverlay
 import com.example.ui.camera.components.SlateEditorDialog
 import com.example.ui.camera.components.SoocEditorSheet
 import com.example.ui.camera.components.TopControlBar
+import com.example.ui.camera.components.TopControlMenuPanel
 import com.example.ui.camera.components.WaveformOverlay
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CinemaAmber
@@ -122,7 +125,7 @@ fun CameraScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val latestState by rememberUpdatedState(state)
     val needsAiAnalysisRebind = !state.currentMode.isVideoGroup &&
-        !(state.currentMode == CameraMode.PHOTO && state.settings.enableQrScan) &&
+        state.currentMode != CameraMode.PHOTO &&
         !(state.currentMode == CameraMode.PRO && state.settings.showHistogram) &&
         state.aiFraming.stage != AiFramingStage.OFF
 
@@ -267,6 +270,7 @@ fun CameraScreen(
         state.currentMode,
         state.isFrontCamera,
         state.settings.aspectRatio,
+        state.settings.videoAspectRatio,
         state.settings.videoQuality,
         state.settings.videoFps,
         state.settings.videoCodec,
@@ -281,7 +285,6 @@ fun CameraScreen(
         state.settings.showHistogram,
         state.settings.enableLivePhoto,
         state.settings.enableMirrorless,
-        state.settings.enableQrScan,
         needsAiAnalysisRebind
     ) {
         val surfaceTex = glSurfaceTexture ?: return@LaunchedEffect
@@ -301,6 +304,7 @@ fun CameraScreen(
                         s.isRecording ||
                         s.isRecordingLivePhoto ||
                         s.showQuickSettings ||
+                        s.activeTopMenu != TopControlMenu.NONE ||
                         s.showConfigSheet ||
                         s.showLibPatcherSheet ||
                         s.showLutSheet ||
@@ -349,6 +353,8 @@ fun CameraScreen(
         state.settings.zebraThreshold,
         state.settings.falseColorEnabled,
         state.settings.anamorphicFactor,
+        state.settings.recordLutToVideo,
+        state.settings.videoAspectRatio,
         state.activeSoocParams,
         state.settings.soocIntensity
     ) {
@@ -390,7 +396,11 @@ fun CameraScreen(
                 filterMatrix = filterMat3,
                 filterOffset = filterOffset,
                 soocParams = state.activeSoocParams,
-                soocIntensity = state.settings.soocIntensity
+                soocIntensity = state.settings.soocIntensity,
+                applyColorGrade = state.settings.recordLutToVideo,
+                cropTargetRatio = if (state.settings.videoAspectRatio.needsVideoMatteFrame) {
+                    state.settings.videoAspectRatio.ratioValue
+                } else null
             )
         )
     }
@@ -435,9 +445,14 @@ fun CameraScreen(
             val shouldRecordLive = state.currentMode == CameraMode.PHOTO &&
                 state.settings.enableLivePhoto &&
                 !state.isRecordingLivePhoto
+            val isHighResSelected = if (state.isFrontCamera) {
+                (state.settings.frontPhotoResolution.targetMp ?: 0) >= 40
+            } else {
+                (state.settings.rearPhotoResolution.targetMp ?: 0) >= 40
+            }
             val burstCount = when (state.currentMode) {
                 CameraMode.NIGHT -> 5
-                CameraMode.PHOTO -> state.settings.hdrMode.frameCount
+                CameraMode.PHOTO -> if (isHighResSelected) 1 else state.settings.hdrMode.frameCount
                 else -> 1
             }
             viewModel.triggerShutterEffects(isMultiFrame = burstCount > 1)
@@ -493,6 +508,10 @@ fun CameraScreen(
         activeProfile.name.split(" ").firstOrNull()?.take(6)?.uppercase() ?: "CFG"
     }
 
+    BackHandler(enabled = state.activeTopMenu != TopControlMenu.NONE) {
+        viewModel.dismissTopMenu()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -503,8 +522,9 @@ fun CameraScreen(
         TopControlBar(
             flashMode = state.flashMode,
             hasFlash = state.capabilities.hasFlash,
-            aspectRatio = state.settings.aspectRatio,
+            aspectRatio = state.activeAspectRatio,
             timerOption = state.timerOption,
+            activeTopMenu = state.activeTopMenu,
             activeBadge = state.activeExtensionBadge,
             isRecording = state.isRecording,
             recordingDurationSec = state.recordingDurationSec,
@@ -514,15 +534,19 @@ fun CameraScreen(
             isMicEnabled = state.isMicEnabled,
             iconRotationDeg = state.deviceRotationDeg,
             videoFps = state.settings.videoFps,
+            videoQuality = state.settings.videoQuality,
             shutterDisplayMode = state.settings.shutterDisplayMode,
             proSettings = state.proSettings,
             zoomRatio = state.zoomRatio,
             storageFreeGb = state.storageFreeGb,
             storageEstMinutes = state.storageEstMinutes,
             onToggleShutterDisplayMode = viewModel::toggleShutterDisplayMode,
-            onCycleFlash = viewModel::cycleFlash,
-            onCycleAspectRatio = viewModel::cycleAspectRatio,
-            onCycleTimer = viewModel::cycleTimer,
+            onToggleTopMenu = { menu ->
+                if (state.settings.hapticEnabled) {
+                    rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                viewModel.toggleTopMenu(menu)
+            },
             onToggleLivePhoto = viewModel::toggleLivePhoto,
             onToggleMic = viewModel::toggleMic,
             modifier = Modifier.zIndex(10f)
@@ -535,7 +559,7 @@ fun CameraScreen(
                 .fillMaxWidth()
                 .background(PureBlack)
         ) {
-            val targetRatio = state.settings.aspectRatio.ratioValue
+            val targetRatio = state.activeAspectRatio.ratioValue
             val sizeModifier = if (targetRatio != null) {
                 val horizontalMargin = 4.dp
                 val availW = (maxWidth - horizontalMargin).coerceAtLeast(1.dp)
@@ -628,10 +652,10 @@ fun CameraScreen(
                 )
 
                 val showQrOverlay = state.currentMode == CameraMode.PHOTO &&
-                    state.settings.enableQrScan &&
                     !state.isCapturing &&
                     state.countdownRemaining == 0 &&
                     !state.showQuickSettings &&
+                    state.activeTopMenu == TopControlMenu.NONE &&
                     !state.showConfigSheet &&
                     !state.showSoocSheet &&
                     !state.showLibPatcherSheet &&
@@ -644,7 +668,7 @@ fun CameraScreen(
                         qr = state.qrDetection,
                         deviceRotationDeg = state.deviceRotationDeg,
                         autoZoomApplied = state.qrAutoZoomApplied,
-                        showIdleReticle = true,
+                        showIdleReticle = false,
                         onActionClick = { qr ->
                             val msg = QrCodeActionHandler.performPrimaryAction(context, qr)
                             if (msg.isNotBlank()) viewModel.showBanner(msg)
@@ -785,6 +809,47 @@ fun CameraScreen(
                     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)))
                 }
             }
+
+            if (state.activeTopMenu != TopControlMenu.NONE) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(19f)
+                        .pointerInput(Unit) {
+                            detectTapGestures { viewModel.dismissTopMenu() }
+                        }
+                )
+            }
+
+            TopControlMenuPanel(
+                activeMenu = state.activeTopMenu,
+                flashMode = state.flashMode,
+                aspectRatio = state.activeAspectRatio,
+                timerOption = state.timerOption,
+                isVideoMode = state.currentMode.isVideoGroup,
+                onSelectFlash = { mode ->
+                    if (state.settings.hapticEnabled) {
+                        rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    viewModel.selectFlashMode(mode)
+                },
+                onSelectAspectRatio = { option ->
+                    if (state.settings.hapticEnabled) {
+                        rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    viewModel.selectAspectRatio(option)
+                },
+                onSelectTimer = { option ->
+                    if (state.settings.hapticEnabled) {
+                        rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    viewModel.selectTimerOption(option)
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                    .zIndex(20f)
+            )
         }
 
         BottomControlDeck(
@@ -855,7 +920,10 @@ fun CameraScreen(
                 rackFocusController.pull(scope, state.proSettings.focusDistance, target, state.rackFocus.durationSec, "B")
             },
             onCycleRackDuration = viewModel::cycleRackDuration,
-            onShutterClick = { viewModel.triggerTimerOrAction(performShutterAction) },
+            onShutterClick = {
+                viewModel.dismissTopMenu()
+                viewModel.triggerTimerOrAction(performShutterAction)
+            },
             onPauseResumeClick = {
                 if (state.isRecordingPaused) cameraManager.resumeRecording()
                 else cameraManager.pauseRecording()
@@ -867,7 +935,10 @@ fun CameraScreen(
                     onError = { viewModel.onCaptureFinished(it) }
                 )
             },
-            onSwitchCamera = viewModel::switchCamera,
+            onSwitchCamera = {
+                viewModel.dismissTopMenu()
+                viewModel.switchCamera()
+            },
             onOpenGallery = onOpenGallery,
             modifier = Modifier.zIndex(10f)
         )

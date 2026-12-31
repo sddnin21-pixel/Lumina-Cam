@@ -48,6 +48,7 @@ import com.example.data.model.SoocParams
 import com.example.data.model.SoocPreset
 import com.example.data.model.SoocPresets
 import com.example.data.model.TimerOption
+import com.example.data.model.TopControlMenu
 import com.example.data.model.VideoCodecOption
 import com.example.data.model.VideoFpsOption
 import com.example.data.model.VideoQualityOption
@@ -299,10 +300,65 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showFilterStrip = false,
                 showFilmStripQuick = false,
                 showZoomDial = false,
+                activeTopMenu = TopControlMenu.NONE,
                 focusReticle = null
             )
         }
         if (mode.isVideoGroup) refreshStorageInfo()
+    }
+
+    fun toggleTopMenu(menu: TopControlMenu) {
+        if (menu == TopControlMenu.NONE) {
+            dismissTopMenu()
+            return
+        }
+        val state = _uiState.value
+        if (menu == TopControlMenu.ASPECT_RATIO && state.isRecording) return
+        if (menu == TopControlMenu.TIMER && state.currentMode.isVideoGroup) return
+        if (menu == TopControlMenu.FLASH && !state.capabilities.hasFlash) return
+        _uiState.update {
+            it.copy(
+                activeTopMenu = if (it.activeTopMenu == menu) TopControlMenu.NONE else menu,
+                showFilterStrip = false,
+                showFilmStripQuick = false,
+                showZoomDial = false,
+                activeProTab = ProControlTab.NONE
+            )
+        }
+    }
+
+    fun dismissTopMenu() {
+        if (_uiState.value.activeTopMenu != TopControlMenu.NONE) {
+            _uiState.update { it.copy(activeTopMenu = TopControlMenu.NONE) }
+        }
+    }
+
+    fun selectFlashMode(mode: FlashMode) {
+        val state = _uiState.value
+        if (!state.capabilities.hasFlash) return
+        val allowedMode = if (state.currentMode.isVideoGroup && mode != FlashMode.TORCH) {
+            FlashMode.OFF
+        } else {
+            mode
+        }
+        _uiState.update { it.copy(flashMode = allowedMode, activeTopMenu = TopControlMenu.NONE) }
+    }
+
+    fun selectAspectRatio(option: AspectRatioOption) {
+        val state = _uiState.value
+        if (state.isRecording) return
+        viewModelScope.launch {
+            if (state.currentMode.isVideoGroup) {
+                settingsRepo.updateVideoAspectRatio(option)
+            } else {
+                settingsRepo.updateAspectRatio(option)
+            }
+        }
+        _uiState.update { it.copy(activeTopMenu = TopControlMenu.NONE) }
+    }
+
+    fun selectTimerOption(option: TimerOption) {
+        _uiState.update { it.copy(timerOption = option, activeTopMenu = TopControlMenu.NONE) }
     }
 
     fun cycleFlash() {
@@ -322,9 +378,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cycleAspectRatio() {
+        val state = _uiState.value
         val options = AspectRatioOption.entries
-        val next = options[(options.indexOf(_uiState.value.settings.aspectRatio) + 1) % options.size]
-        viewModelScope.launch { settingsRepo.updateAspectRatio(next) }
+        val current = state.activeAspectRatio
+        val next = options[(options.indexOf(current) + 1) % options.size]
+        viewModelScope.launch {
+            if (state.currentMode.isVideoGroup) {
+                settingsRepo.updateVideoAspectRatio(next)
+            } else {
+                settingsRepo.updateAspectRatio(next)
+            }
+        }
     }
 
     fun cycleTimer() {
@@ -417,6 +481,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showZoomDial = !it.showZoomDial,
                 showFilterStrip = false,
                 showFilmStripQuick = false,
+                activeTopMenu = TopControlMenu.NONE,
                 activeProTab = ProControlTab.NONE
             )
         }
@@ -428,6 +493,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showFilterStrip = !it.showFilterStrip,
                 showFilmStripQuick = false,
                 showZoomDial = false,
+                activeTopMenu = TopControlMenu.NONE,
                 activeProTab = ProControlTab.NONE
             )
         }
@@ -439,6 +505,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showFilmStripQuick = !it.showFilmStripQuick,
                 showFilterStrip = false,
                 showZoomDial = false,
+                activeTopMenu = TopControlMenu.NONE,
                 activeProTab = ProControlTab.NONE
             )
         }
@@ -994,7 +1061,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- Pro controls ----
     fun selectProTab(tab: ProControlTab) {
-        _uiState.update { it.copy(activeProTab = tab, showFilterStrip = false, showFilmStripQuick = false, showZoomDial = false) }
+        _uiState.update {
+            it.copy(
+                activeProTab = tab,
+                showFilterStrip = false,
+                showFilmStripQuick = false,
+                showZoomDial = false,
+                activeTopMenu = TopControlMenu.NONE
+            )
+        }
     }
 
     fun updateEvIndex(evIndex: Int) {
@@ -1647,7 +1722,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onQrDetected(qr: QrDetectionState?, applyHardwareZoom: (Float) -> Unit = {}) {
         val state = _uiState.value
-        if (state.currentMode != CameraMode.PHOTO || !state.settings.enableQrScan) {
+        if (state.currentMode != CameraMode.PHOTO) {
             if (state.qrDetection != null) dismissQrDetection()
             return
         }
@@ -1878,7 +1953,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.settings.shutterSound) {
             runCatching { actionSound?.play(MediaActionSound.START_VIDEO_RECORDING) }
         }
-        _uiState.update { it.copy(isRecording = true, isRecordingPaused = false, recordingDurationSec = 0L) }
+        _uiState.update {
+            it.copy(
+                isRecording = true,
+                isRecordingPaused = false,
+                recordingDurationSec = 0L,
+                activeTopMenu = TopControlMenu.NONE
+            )
+        }
         recordingTimerJob?.cancel()
         recordingTimerJob = viewModelScope.launch {
             while (true) {

@@ -243,19 +243,6 @@ fun QuickSettingsSheet(
                 onCheckedChange = onLivePhotoToggle
             )
             SettingsSwitchRow(
-                title = stringResource(R.string.settings_qr_scan),
-                subtitle = stringResource(R.string.settings_qr_scan_desc),
-                checked = settings.enableQrScan,
-                onCheckedChange = onQrScanToggle
-            )
-            SettingsSwitchRow(
-                title = "Tự động thu phóng mã QR",
-                subtitle = "Nhẹ nhàng zoom lại gần khi phát hiện mã QR nhỏ/ở xa",
-                checked = settings.enableQrAutoZoom,
-                enabled = settings.enableQrScan,
-                onCheckedChange = onQrAutoZoomToggle
-            )
-            SettingsSwitchRow(
                 title = "Chế độ Thiên văn (Astro)",
                 subtitle = "Ưu tiên xếp chồng nhiều khung & căn chỉnh thay vì Extension đêm mặc định",
                 checked = settings.enableAstroMode,

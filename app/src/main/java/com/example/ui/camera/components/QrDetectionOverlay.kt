@@ -101,95 +101,9 @@ fun QrDetectionOverlay(
         label = "qr_chip_rot"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "qr_scan_anim")
-    val sweepFrac by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "qr_sweep_line"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "qr_bracket_pulse"
-    )
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val containerW = with(density) { maxWidth.toPx() }
         val containerH = with(density) { maxHeight.toPx() }
-
-        // Smooth animated QR lock-on brackets when detected
-        if (qr != null && qr.normLeft != null && qr.normTop != null && qr.normRight != null && qr.normBottom != null) {
-            val animL by animateFloatAsState(qr.normLeft, spring(stiffness = Spring.StiffnessMediumLow), label = "qr_l")
-            val animT by animateFloatAsState(qr.normTop, spring(stiffness = Spring.StiffnessMediumLow), label = "qr_t")
-            val animR by animateFloatAsState(qr.normRight, spring(stiffness = Spring.StiffnessMediumLow), label = "qr_r")
-            val animB by animateFloatAsState(qr.normBottom, spring(stiffness = Spring.StiffnessMediumLow), label = "qr_b")
-
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val pad = 10.dp.toPx()
-                val l = (animL * size.width - pad).coerceAtLeast(4f)
-                val t = (animT * size.height - pad).coerceAtLeast(4f)
-                val r = (animR * size.width + pad).coerceAtMost(size.width - 4f)
-                val b = (animB * size.height + pad).coerceAtMost(size.height - 4f)
-                val cornerLen = ((r - l).coerceAtMost(b - t) * 0.24f).coerceIn(14.dp.toPx(), 34.dp.toPx())
-                val strokeW = 3.2.dp.toPx()
-                val bracketColor = CinemaAmber.copy(alpha = pulseAlpha)
-
-                // Soft tint inside locked QR region
-                drawRect(
-                    color = CinemaAmber.copy(alpha = 0.08f * pulseAlpha),
-                    topLeft = Offset(l, t),
-                    size = androidx.compose.ui.geometry.Size((r - l).coerceAtLeast(1f), (b - t).coerceAtLeast(1f))
-                )
-
-                // Four corner brackets
-                drawCornerBrackets(l, t, r, b, cornerLen, strokeW, bracketColor)
-
-                // Sweeping amber scan line across the locked QR code
-                val beamY = t + (b - t) * sweepFrac
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, CinemaAmber.copy(alpha = 0.9f), Color.Transparent),
-                        startX = l,
-                        endX = r
-                    ),
-                    start = Offset(l, beamY),
-                    end = Offset(r, beamY),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-        } else if (qr == null && showIdleReticle) {
-            // Subtle idle scanning indicator corners in the center of the viewfinder
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val boxSize = (size.minDimension * 0.42f).coerceIn(140.dp.toPx(), 230.dp.toPx())
-                val l = (size.width - boxSize) / 2f
-                val t = (size.height - boxSize) / 2f
-                val r = l + boxSize
-                val b = t + boxSize
-                val cornerLen = 20.dp.toPx()
-                drawCornerBrackets(l, t, r, b, cornerLen, 1.8.dp.toPx(), Color.White.copy(alpha = 0.22f * pulseAlpha))
-                val beamY = t + boxSize * sweepFrac
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, CinemaAmber.copy(alpha = 0.35f), Color.Transparent),
-                        startX = l,
-                        endX = r
-                    ),
-                    start = Offset(l, beamY),
-                    end = Offset(r, beamY),
-                    strokeWidth = 1.4.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-        }
 
         if (qr == null) return@BoxWithConstraints
 
@@ -366,27 +280,4 @@ fun QrDetectionOverlay(
             }
         }
     }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCornerBrackets(
-    l: Float,
-    t: Float,
-    r: Float,
-    b: Float,
-    len: Float,
-    strokeW: Float,
-    color: Color
-) {
-    // Top-left
-    drawLine(color, Offset(l, t), Offset(l + len, t), strokeW, StrokeCap.Round)
-    drawLine(color, Offset(l, t), Offset(l, t + len), strokeW, StrokeCap.Round)
-    // Top-right
-    drawLine(color, Offset(r, t), Offset(r - len, t), strokeW, StrokeCap.Round)
-    drawLine(color, Offset(r, t), Offset(r, t + len), strokeW, StrokeCap.Round)
-    // Bottom-left
-    drawLine(color, Offset(l, b), Offset(l + len, b), strokeW, StrokeCap.Round)
-    drawLine(color, Offset(l, b), Offset(l, b - len), strokeW, StrokeCap.Round)
-    // Bottom-right
-    drawLine(color, Offset(r, b), Offset(r - len, b), strokeW, StrokeCap.Round)
-    drawLine(color, Offset(r, b), Offset(r, b - len), strokeW, StrokeCap.Round)
 }

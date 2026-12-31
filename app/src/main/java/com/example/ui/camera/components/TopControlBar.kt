@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,15 +34,18 @@ import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.MotionPhotosOff
 import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -57,7 +61,9 @@ import com.example.data.model.FlashMode
 import com.example.data.model.ProSettings
 import com.example.data.model.ShutterDisplayMode
 import com.example.data.model.TimerOption
+import com.example.data.model.TopControlMenu
 import com.example.data.model.VideoFpsOption
+import com.example.data.model.VideoQualityOption
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CarbonMatte
 import com.example.ui.theme.CinemaAmber
@@ -77,6 +83,7 @@ fun TopControlBar(
     hasFlash: Boolean,
     aspectRatio: AspectRatioOption,
     timerOption: TimerOption,
+    activeTopMenu: TopControlMenu = TopControlMenu.NONE,
     activeBadge: String?,
     isRecording: Boolean,
     recordingDurationSec: Long,
@@ -87,15 +94,14 @@ fun TopControlBar(
     iconRotationDeg: Int,
     // Cinema HUD Telemetry params
     videoFps: VideoFpsOption,
+    videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     shutterDisplayMode: ShutterDisplayMode,
     proSettings: ProSettings,
     zoomRatio: Float,
     storageFreeGb: Float,
     storageEstMinutes: Int,
     onToggleShutterDisplayMode: () -> Unit,
-    onCycleFlash: () -> Unit,
-    onCycleAspectRatio: () -> Unit,
-    onCycleTimer: () -> Unit,
+    onToggleTopMenu: (TopControlMenu) -> Unit,
     onToggleLivePhoto: () -> Unit,
     onToggleMic: () -> Unit,
     modifier: Modifier = Modifier
@@ -109,6 +115,8 @@ fun TopControlBar(
     if (isVideoMode) {
         CinemaHudTelemetryBar(
             videoFps = videoFps,
+            videoQuality = videoQuality,
+            aspectRatio = aspectRatio,
             shutterDisplayMode = shutterDisplayMode,
             proSettings = proSettings,
             zoomRatio = zoomRatio,
@@ -117,10 +125,11 @@ fun TopControlBar(
             isMicEnabled = isMicEnabled,
             hasFlash = hasFlash,
             flashMode = flashMode,
+            activeTopMenu = activeTopMenu,
             storageFreeGb = storageFreeGb,
             storageEstMinutes = storageEstMinutes,
             onToggleShutterDisplayMode = onToggleShutterDisplayMode,
-            onCycleFlash = onCycleFlash,
+            onToggleTopMenu = onToggleTopMenu,
             onToggleMic = onToggleMic,
             modifier = modifier
         )
@@ -146,42 +155,111 @@ fun TopControlBar(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
             ) {
+                val flashMenuOpen = activeTopMenu == TopControlMenu.FLASH
                 IconButton(
-                    onClick = onCycleFlash,
+                    onClick = { onToggleTopMenu(TopControlMenu.FLASH) },
                     enabled = hasFlash,
                     modifier = Modifier.testTag("flash_button")
                 ) {
-                    FlashIcon(flashMode = flashMode, rotation = animatedRotation, enabled = hasFlash)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(
+                                color = if (flashMenuOpen) AmberGold.copy(alpha = 0.20f) else Color.Transparent,
+                                shape = CircleShape
+                            )
+                            .border(
+                                width = if (flashMenuOpen) 0.8.dp else 0.dp,
+                                color = if (flashMenuOpen) AmberGold else Color.Transparent,
+                                shape = CircleShape
+                            )
+                    ) {
+                        FlashIcon(
+                            flashMode = flashMode,
+                            rotation = animatedRotation,
+                            enabled = hasFlash,
+                            highlighted = flashMenuOpen
+                        )
+                    }
                 }
 
                 val aspectCd = stringResource(R.string.cd_aspect_ratio)
-                IconButton(
-                    onClick = onCycleAspectRatio,
+                val aspectMenuOpen = activeTopMenu == TopControlMenu.ASPECT_RATIO
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { onToggleTopMenu(TopControlMenu.ASPECT_RATIO) }
                         .semantics { contentDescription = "$aspectCd ${aspectRatio.label}" }
                         .testTag("aspect_ratio_button")
+                        .padding(horizontal = 4.dp)
                 ) {
-                    Text(
-                        text = aspectRatio.label,
-                        style = TelemetryTextStyle.copy(
-                            color = TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        modifier = Modifier.rotate(animatedRotation)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .background(
+                                color = if (aspectMenuOpen) AmberGold.copy(alpha = 0.20f) else Color.Transparent,
+                                shape = RoundedCornerShape(99.dp)
+                            )
+                            .border(
+                                width = if (aspectMenuOpen) 0.8.dp else 0.dp,
+                                color = if (aspectMenuOpen) AmberGold else Color.Transparent,
+                                shape = RoundedCornerShape(99.dp)
+                            )
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.rotate(animatedRotation)
+                        ) {
+                            Text(
+                                text = aspectRatio.label,
+                                style = TelemetryTextStyle.copy(
+                                    color = if (aspectMenuOpen) AmberGold else TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = if (aspectMenuOpen) AmberGold else TextSecondary,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .rotate(if (aspectMenuOpen) 180f else 0f)
+                            )
+                        }
+                    }
                 }
 
+                val timerMenuOpen = activeTopMenu == TopControlMenu.TIMER
                 IconButton(
-                    onClick = onCycleTimer,
+                    onClick = { onToggleTopMenu(TopControlMenu.TIMER) },
                     modifier = Modifier.testTag("timer_button")
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(
+                                color = if (timerMenuOpen) AmberGold.copy(alpha = 0.20f) else Color.Transparent,
+                                shape = CircleShape
+                            )
+                            .border(
+                                width = if (timerMenuOpen) 0.8.dp else 0.dp,
+                                color = if (timerMenuOpen) AmberGold else Color.Transparent,
+                                shape = CircleShape
+                            )
+                    ) {
                         if (timerOption == TimerOption.OFF) {
                             Icon(
                                 imageVector = Icons.Outlined.Timer,
                                 contentDescription = stringResource(R.string.cd_timer),
-                                tint = TextPrimary,
+                                tint = if (timerMenuOpen) AmberGold else TextPrimary,
                                 modifier = Modifier.size(21.dp).rotate(animatedRotation)
                             )
                         } else {
@@ -237,6 +315,8 @@ fun TopControlBar(
 @Composable
 private fun CinemaHudTelemetryBar(
     videoFps: VideoFpsOption,
+    videoQuality: VideoQualityOption,
+    aspectRatio: AspectRatioOption,
     shutterDisplayMode: ShutterDisplayMode,
     proSettings: ProSettings,
     zoomRatio: Float,
@@ -245,10 +325,11 @@ private fun CinemaHudTelemetryBar(
     isMicEnabled: Boolean,
     hasFlash: Boolean,
     flashMode: FlashMode,
+    activeTopMenu: TopControlMenu,
     storageFreeGb: Float,
     storageEstMinutes: Int,
     onToggleShutterDisplayMode: () -> Unit,
-    onCycleFlash: () -> Unit,
+    onToggleTopMenu: (TopControlMenu) -> Unit,
     onToggleMic: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -297,6 +378,8 @@ private fun CinemaHudTelemetryBar(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
+                TelemetryCell("RES", videoQuality.label, CinemaAmber)
+                Spacer(modifier = Modifier.width(10.dp))
                 TelemetryCell("FPS", "$fpsVal", CinemaAmber)
                 Spacer(modifier = Modifier.width(10.dp))
                 TelemetryCell(
@@ -349,9 +432,72 @@ private fun CinemaHudTelemetryBar(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val aspectCd = stringResource(R.string.cd_aspect_ratio)
+                val videoAspectOpen = activeTopMenu == TopControlMenu.ASPECT_RATIO
+                Surface(
+                    color = if (videoAspectOpen) AmberGold.copy(alpha = 0.20f) else GlassSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                        if (videoAspectOpen) 0.8.dp else 0.5.dp,
+                        if (videoAspectOpen) AmberGold else GlassBorder
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .alpha(if (isRecording) 0.45f else 1f)
+                        .clickable(enabled = !isRecording) { onToggleTopMenu(TopControlMenu.ASPECT_RATIO) }
+                        .semantics { contentDescription = "$aspectCd ${aspectRatio.label}" }
+                        .testTag("video_aspect_ratio_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = aspectRatio.label,
+                            style = TelemetryTextStyle.copy(
+                                color = if (videoAspectOpen) AmberGold else TextPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (videoAspectOpen) AmberGold else TextSecondary,
+                            modifier = Modifier
+                                .size(13.dp)
+                                .rotate(if (videoAspectOpen) 180f else 0f)
+                        )
+                    }
+                }
                 if (hasFlash) {
-                    IconButton(onClick = onCycleFlash) {
-                        FlashIcon(flashMode = flashMode, rotation = 0f, enabled = hasFlash)
+                    val videoFlashOpen = activeTopMenu == TopControlMenu.FLASH
+                    IconButton(
+                        onClick = { onToggleTopMenu(TopControlMenu.FLASH) },
+                        modifier = Modifier.testTag("video_flash_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(
+                                    color = if (videoFlashOpen) AmberGold.copy(alpha = 0.20f) else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .border(
+                                    width = if (videoFlashOpen) 0.8.dp else 0.dp,
+                                    color = if (videoFlashOpen) AmberGold else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                        ) {
+                            FlashIcon(
+                                flashMode = flashMode,
+                                rotation = 0f,
+                                enabled = hasFlash,
+                                highlighted = videoFlashOpen
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onToggleMic) {
@@ -397,13 +543,14 @@ private fun TelemetryCell(
 private fun FlashIcon(
     flashMode: FlashMode,
     rotation: Float,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    highlighted: Boolean = false
 ) {
     val tint by animateColorAsState(
         targetValue = when {
             !enabled -> Color.White.copy(alpha = 0.3f)
-            flashMode == FlashMode.OFF -> TextPrimary
-            else -> AmberGold
+            highlighted || flashMode != FlashMode.OFF -> AmberGold
+            else -> TextPrimary
         },
         label = "flash_tint"
     )
