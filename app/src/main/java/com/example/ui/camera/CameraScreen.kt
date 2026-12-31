@@ -161,21 +161,24 @@ fun CameraScreen(
     }
 
     val importJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let(viewModel::importConfigJson) }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) viewModel.importConfigJsonBatch(uris) }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> uri?.let(viewModel::exportCurrentProfileJson) }
 
     val importCubeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let {
-            val name = it.lastPathSegment?.substringAfterLast('/') ?: "custom_lut.cube"
-            viewModel.importCubeLut(it, name)
-        }
-    }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) viewModel.importCubeLutBatch(uris) }
+
+    val importSoocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) viewModel.importSoocRecipesBatch(uris) }
+
+    val exportSoocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportCurrentSoocRecipe) }
 
     val importRigLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -882,7 +885,7 @@ fun CameraScreen(
                 viewModel.toggleConfigSheet(false)
                 viewModel.toggleLibPatcherSheet(true)
             },
-            onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain")) },
+            onImportJson = { importJsonLauncher.launch(arrayOf("*/*")) },
             onExportJson = { exportJsonLauncher.launch("lumina_config_${activeProfile.id}.json") },
             onWatermarkStyleChange = viewModel::setWatermarkStyle,
             onCustomDeviceLabelChange = viewModel::setCustomDeviceLabel,
@@ -923,6 +926,8 @@ fun CameraScreen(
             onIntensityChange = viewModel::updateSoocIntensity,
             onParamsChange = viewModel::updateSoocParams,
             onSaveRecipe = viewModel::saveCustomSoocRecipe,
+            onImportRecipes = { importSoocLauncher.launch(arrayOf("application/json", "text/plain")) },
+            onExportRecipe = { exportSoocLauncher.launch("lumina_sooc_${state.settings.activeSoocId}.json") },
             onResetToOriginal = viewModel::resetSoocToOriginal,
             onDismiss = { viewModel.toggleSoocSheet(false) }
         )

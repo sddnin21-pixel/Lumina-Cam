@@ -137,7 +137,13 @@ fun ConfigProfileSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Hỗ trợ nhấn giữ để chọn nhiều tệp .json và .cube cùng lúc",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
 
             allProfiles.forEach { profile ->
                 val selected = profile.id == activeProfileId

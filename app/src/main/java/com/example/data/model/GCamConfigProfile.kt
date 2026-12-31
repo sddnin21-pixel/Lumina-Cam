@@ -141,7 +141,9 @@ data class GCamConfigProfile(
         fun fromJsonString(rawJson: String, isCustom: Boolean = true): Result<GCamConfigProfile> = runCatching {
             val obj = JSONObject(rawJson)
             val name = obj.optString("name").trim().ifBlank { "Custom Config" }
-            val id = obj.optString("id").trim().ifBlank { "custom_${System.currentTimeMillis()}" }
+            val id = obj.optString("id").trim().ifBlank {
+                "custom_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+            }
             val subtitle = obj.optString("subtitle").trim().ifBlank { "JSON Imported" }
             val description = obj.optString("description").trim().ifBlank { subtitle }
             val warmTint = obj.optDouble("warmTint", 0.0).toFloat().coerceIn(-1f, 1f)

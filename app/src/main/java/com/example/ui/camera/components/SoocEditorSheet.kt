@@ -20,20 +20,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,6 +82,8 @@ fun SoocEditorSheet(
     onIntensityChange: (Float) -> Unit,
     onParamsChange: (SoocParams) -> Unit,
     onSaveRecipe: (name: String) -> Unit,
+    onImportRecipes: (() -> Unit)? = null,
+    onExportRecipe: (() -> Unit)? = null,
     onApplyToGalleryPhoto: (() -> Unit)? = null,
     onResetToOriginal: () -> Unit = {},
     onDismiss: () -> Unit
@@ -283,6 +290,62 @@ fun SoocEditorSheet(
                             }
                         }
                         SoocSliderRow("Cường độ màu", soocIntensity, 0f..1f, onIntensityChange, "%")
+                        if (onImportRecipes != null || onExportRecipe != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (onImportRecipes != null) {
+                                    OutlinedButton(
+                                        onClick = onImportRecipes,
+                                        border = BorderStroke(0.7.dp, GlassBorder),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("sooc_import_recipes_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.FileDownload,
+                                            contentDescription = "Nhập công thức SOOC",
+                                            tint = CinemaAmber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Nhập JSON", color = InkPrimary, fontSize = 11.5.sp, maxLines = 1)
+                                    }
+                                }
+                                if (onExportRecipe != null) {
+                                    OutlinedButton(
+                                        onClick = onExportRecipe,
+                                        border = BorderStroke(0.7.dp, GlassBorder),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("sooc_export_recipe_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.FileUpload,
+                                            contentDescription = "Xuất công thức SOOC",
+                                            tint = CinemaAmber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Xuất JSON", color = InkPrimary, fontSize = 11.5.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                            if (onImportRecipes != null) {
+                                Text(
+                                    text = "Hỗ trợ chọn nhiều tệp công thức SOOC/HSL (.json) cùng lúc",
+                                    color = InkSecondary,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                        }
                     }
 
                     1 -> { // TONE

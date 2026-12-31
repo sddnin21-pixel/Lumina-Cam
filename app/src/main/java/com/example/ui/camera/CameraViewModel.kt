@@ -54,6 +54,7 @@ import com.example.data.model.VideoQualityOption
 import com.example.data.model.WatermarkFrameMode
 import com.example.data.model.WatermarkStyle
 import com.example.data.model.WhiteBalancePreset
+import com.example.data.repository.ConfigProfileRepository
 import com.example.gl.OffscreenImageRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -505,6 +506,51 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     showBanner("Đã lưu công thức: ${recipe.name}")
                 },
                 onFailure = { e -> showBanner("Lỗi lưu công thức: ${e.localizedMessage}") }
+            )
+        }
+    }
+
+    fun importSoocRecipesBatch(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val result = configRepo.importSoocRecipesFromUris(uris)
+            val okCount = result.imported.size
+            val failCount = result.failed.size
+            if (okCount > 0) {
+                val list = configRepo.loadCustomSoocRecipes()
+                val last = result.imported.last()
+                settingsRepo.updateActiveSoocId(last.id)
+                _uiState.update {
+                    it.copy(
+                        customSoocRecipes = list,
+                        activeSoocParams = last.params
+                    )
+                }
+            }
+            val msg = when {
+                okCount == 0 && failCount > 0 -> {
+                    val first = result.failed.first()
+                    if (failCount == 1) "Lỗi nạp ${first.first}: ${first.second}"
+                    else "Lỗi nạp $failCount công thức SOOC (${first.first}: ${first.second})"
+                }
+                okCount == 1 && failCount == 0 -> "Đã nạp công thức: ${result.imported.first().name}"
+                failCount > 0 -> "Đã nạp $okCount công thức SOOC (lỗi $failCount tệp)"
+                else -> "Đã nạp $okCount công thức SOOC"
+            }
+            showBanner(msg)
+        }
+    }
+
+    fun exportCurrentSoocRecipe(uri: Uri) {
+        viewModelScope.launch {
+            val base = SoocPresets.findById(
+                _uiState.value.settings.activeSoocId,
+                _uiState.value.customSoocRecipes
+            )
+            val snapshot = base.copy(params = _uiState.value.activeSoocParams)
+            configRepo.exportSoocRecipeToUri(snapshot, uri).fold(
+                onSuccess = { showBanner("Đã xuất công thức SOOC: ${snapshot.name}") },
+                onFailure = { err -> showBanner("Lỗi xuất công thức: ${err.localizedMessage}") }
             )
         }
     }
@@ -1123,16 +1169,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun importConfigJson(uri: Uri) {
-        viewModelScope.launch {
-            configRepo.importProfileFromUri(uri).fold(
-                onSuccess = { imported ->
-                    val customs = configRepo.loadCustomProfiles()
-                    _uiState.update { it.copy(customProfiles = customs) }
-                    selectConfigProfile(imported)
-                },
-                onFailure = { err -> showBanner("Lỗi nhập JSON: ${err.localizedMessage}") }
-            )
-        }
+        importConfigJsonBatch(listOf(uri))
+    }
+
+    fun importConfigJsonBatch(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        importBatchInternal(uris, ConfigProfileRepository.BatchImportHint.JSON)
     }
 
     fun exportCurrentProfileJson(uri: Uri) {
@@ -1185,6 +1227,81 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 },
                 onFailure = { err -> showBanner("Lỗi đọc .cube: ${err.localizedMessage}") }
             )
+        }
+    }
+
+    fun importCubeLutBatch(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        importBatchInternal(uris, ConfigProfileRepository.BatchImportHint.CUBE)
+    }
+
+    private fun importBatchInternal(
+        uris: List<Uri>,
+        hint: ConfigProfileRepository.BatchImportHint
+    ) {
+        viewModelScope.launch {
+            val result = configRepo.importProfilesAndLutsFromUris(uris, hint)
+            val profileCount = result.importedProfiles.size
+            val lutCount = result.importedLuts.size
+            val failCount = result.failed.size
+
+            if (profileCount > 0) {
+                val customs = configRepo.loadCustomProfiles()
+                val lastProfile = result.importedProfiles.last()
+                val sooc = SoocPresets.findById(lastProfile.linkedSoocId, _uiState.value.customSoocRecipes)
+                _uiState.update {
+                    it.copy(
+                        customProfiles = customs,
+                        libPatcher = lastProfile.libPatcher,
+                        activeProfileWarmTint = lastProfile.warmTint,
+                        activeFilterId = lastProfile.linkedFilterId,
+                        activeSoocParams = sooc.params,
+                        showConfigSheet = false
+                    )
+                }
+                settingsRepo.updateActiveProfileId(lastProfile.id)
+                settingsRepo.updateActiveSoocId(sooc.id)
+                settingsRepo.updateDefaultFilter(lastProfile.linkedFilterId, _uiState.value.filterIntensity)
+                if (lutCount == 0) {
+                    val lutData = configRepo.resolveLutData(lastProfile.linkedLutId)
+                    settingsRepo.updateActiveLutId(lastProfile.linkedLutId)
+                    settingsRepo.updateLutIntensity(lastProfile.lutIntensity.coerceIn(0f, 1f))
+                    _uiState.update { it.copy(activeLutData = lutData) }
+                }
+            }
+            if (lutCount > 0) {
+                val list = configRepo.loadCustomLutList()
+                val lastLut = result.importedLuts.last()
+                settingsRepo.updateActiveLutId(lastLut.id)
+                if (_uiState.value.settings.lutIntensity <= 0.01f) {
+                    settingsRepo.updateLutIntensity(1f)
+                }
+                _uiState.update { it.copy(customLuts = list, activeLutData = lastLut) }
+            }
+
+            if (profileCount == 0 && lutCount == 0 && failCount > 0) {
+                val firstErr = result.failed.first()
+                showBanner(
+                    if (failCount == 1) "Lỗi nạp ${firstErr.first}: ${firstErr.second}"
+                    else "Lỗi nạp $failCount tệp (${firstErr.first}: ${firstErr.second})"
+                )
+            } else {
+                val parts = buildList {
+                    if (profileCount > 0) add("$profileCount JSON")
+                    if (lutCount > 0) add("$lutCount .cube")
+                }
+                val summary = "Đã nạp ${parts.joinToString(" & ")}"
+                val message = if (failCount > 0) {
+                    "$summary (lỗi $failCount tệp)"
+                } else if (profileCount == 1 && lutCount == 0) {
+                    "Đã nạp JSON: ${result.importedProfiles.first().name}"
+                } else if (lutCount == 1 && profileCount == 0) {
+                    "Đã nạp LUT: ${result.importedLuts.first().name}"
+                } else {
+                    summary
+                }
+                showBanner(message)
+            }
         }
     }
 

@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.example.camera.CubeLutParser
 import com.example.data.model.BuiltInLuts
 import com.example.data.model.GCamConfigProfile
@@ -10,7 +11,9 @@ import com.example.data.model.LutData3D
 import com.example.data.model.SoocPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 
 /**
  * Manages built-in & custom GCam JSON config profiles, custom SOOC recipes,
@@ -125,15 +128,38 @@ class ConfigProfileRepository(private val context: Context) {
             }
         }
 
+    data class BatchSoocImportResult(
+        val imported: List<SoocPreset>,
+        val failed: List<Pair<String, String>>
+    )
+
     suspend fun importSoocRecipeFromUri(uri: Uri): Result<SoocPreset> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val raw = context.contentResolver.openInputStream(uri)?.use {
-                    it.bufferedReader(Charsets.UTF_8).readText()
-                } ?: error("Không đọc được tệp công thức JSON")
+                val raw = readUtf8Bounded(uri)
+                val obj = org.json.JSONObject(raw)
+                if (!obj.has("params") && obj.optString("type") != "sooc_recipe") {
+                    error("Không phải tệp công thức SOOC/HSL hợp lệ")
+                }
                 val parsed = SoocPreset.fromJsonString(raw).getOrThrow()
                 saveCustomSoocRecipe(parsed).getOrThrow()
             }
+        }
+
+    suspend fun importSoocRecipesFromUris(uris: List<Uri>): BatchSoocImportResult =
+        withContext(Dispatchers.IO) {
+            val imported = mutableListOf<SoocPreset>()
+            val failed = mutableListOf<Pair<String, String>>()
+            uris.forEach { uri ->
+                val displayName = resolveDisplayName(uri, "recipe.json")
+                importSoocRecipeFromUri(uri).fold(
+                    onSuccess = { imported.add(it) },
+                    onFailure = { err ->
+                        failed.add(displayName to (err.localizedMessage ?: "Lỗi định dạng JSON"))
+                    }
+                )
+            }
+            BatchSoocImportResult(imported = imported, failed = failed)
         }
 
     suspend fun exportSoocRecipeToUri(recipe: SoocPreset, uri: Uri): Result<Unit> =
@@ -152,22 +178,141 @@ class ConfigProfileRepository(private val context: Context) {
 
     // ---- 3D LUTs ----
 
+    data class MixedBatchImportResult(
+        val importedProfiles: List<GCamConfigProfile>,
+        val importedLuts: List<LutData3D>,
+        val failed: List<Pair<String, String>>
+    )
+
+    enum class BatchImportHint { JSON, CUBE, AUTO }
+
+    fun resolveDisplayName(uri: Uri, fallback: String): String {
+        val queried = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull()
+        return queried?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: fallback
+    }
+
+    private fun readUtf8Bounded(uri: Uri, maxBytes: Int = MAX_IMPORT_BYTES): String {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: error("Không đọc được tệp đã chọn")
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    error("Tệp vượt quá giới hạn dung lượng (${maxBytes / (1024 * 1024)} MB)")
+                }
+                out.write(buf, 0, read)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    private fun saveCubeLutText(rawText: String, displayName: String): LutData3D {
+        val id = "custom_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val fallbackTitle = displayName.substringBeforeLast('.')
+            .replace(Regex("[\\r\\n\"]"), " ")
+            .trim()
+            .ifBlank { "Custom LUT" }
+        val parsed = CubeLutParser.parse(
+            inputStream = rawText.byteInputStream(Charsets.UTF_8),
+            id = id,
+            fallbackName = fallbackTitle
+        ).getOrThrow()
+        val hasTitleHeader = rawText.lineSequence().any {
+            it.trimStart().startsWith("TITLE", ignoreCase = true)
+        }
+        val textToSave = if (hasTitleHeader) {
+            rawText
+        } else {
+            "TITLE \"$fallbackTitle\"\n$rawText"
+        }
+        File(lutsDir, "$id.cube").writeText(textToSave, Charsets.UTF_8)
+        return parsed
+    }
+
     suspend fun importCubeLutFromUri(uri: Uri, displayName: String): Result<LutData3D> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val rawText = context.contentResolver.openInputStream(uri)?.use {
-                    it.bufferedReader(Charsets.UTF_8).readText()
-                } ?: error("Không đọc được tệp LUT .cube")
-                val id = "custom_${System.currentTimeMillis()}"
-                val parsed = CubeLutParser.parse(
-                    inputStream = rawText.byteInputStream(Charsets.UTF_8),
-                    id = id,
-                    fallbackName = displayName.substringBeforeLast('.').ifBlank { "Custom LUT" }
-                ).getOrThrow()
-                File(lutsDir, "$id.cube").writeText(rawText, Charsets.UTF_8)
-                parsed
+                val rawText = readUtf8Bounded(uri)
+                val resolvedName = displayName.takeIf { it.isNotBlank() }
+                    ?: resolveDisplayName(uri, "custom_lut.cube")
+                saveCubeLutText(rawText, resolvedName)
             }
         }
+
+    suspend fun importProfilesAndLutsFromUris(
+        uris: List<Uri>,
+        hint: BatchImportHint = BatchImportHint.AUTO
+    ): MixedBatchImportResult = withContext(Dispatchers.IO) {
+        val profiles = mutableListOf<GCamConfigProfile>()
+        val luts = mutableListOf<LutData3D>()
+        val failed = mutableListOf<Pair<String, String>>()
+
+        uris.forEach { uri ->
+            val fallbackName = when (hint) {
+                BatchImportHint.JSON -> "config.json"
+                BatchImportHint.CUBE -> "custom_lut.cube"
+                BatchImportHint.AUTO -> "file"
+            }
+            val displayName = resolveDisplayName(uri, fallbackName)
+            val result = runCatching {
+                val rawText = readUtf8Bounded(uri)
+                val lowerName = displayName.lowercase()
+                val trimmed = rawText.trimStart()
+                val isCube = when {
+                    lowerName.endsWith(".cube") -> true
+                    lowerName.endsWith(".json") -> false
+                    hint == BatchImportHint.CUBE -> !trimmed.startsWith("{")
+                    hint == BatchImportHint.JSON ->
+                        trimmed.contains("LUT_3D_SIZE", ignoreCase = true) ||
+                            trimmed.contains("LUT_1D_SIZE", ignoreCase = true)
+                    else ->
+                        !trimmed.startsWith("{") && (
+                            trimmed.contains("LUT_3D_SIZE", ignoreCase = true) ||
+                                trimmed.contains("LUT_1D_SIZE", ignoreCase = true)
+                            )
+                }
+
+                if (isCube) {
+                    luts.add(saveCubeLutText(rawText, displayName))
+                } else {
+                    val parsed = GCamConfigProfile.fromJsonString(rawText, isCustom = true).getOrThrow()
+                    val saved = saveCustomProfile(parsed).getOrThrow()
+                    profiles.add(saved)
+                }
+            }
+            result.onFailure { err ->
+                failed.add(displayName to (err.localizedMessage ?: "Lỗi định dạng tệp"))
+            }
+        }
+
+        MixedBatchImportResult(
+            importedProfiles = profiles,
+            importedLuts = luts,
+            failed = failed
+        )
+    }
+
+    private companion object {
+        const val MAX_IMPORT_BYTES = 20 * 1024 * 1024
+    }
 
     suspend fun loadCustomLutList(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
         lutsDir.listFiles { f -> f.extension.equals("cube", ignoreCase = true) }

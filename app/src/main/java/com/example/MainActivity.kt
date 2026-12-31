@@ -92,21 +92,24 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val importJsonLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenDocument()
-                ) { uri -> uri?.let(cameraViewModel::importConfigJson) }
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris -> if (uris.isNotEmpty()) cameraViewModel.importConfigJsonBatch(uris) }
 
                 val exportJsonLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
                 ) { uri -> uri?.let(cameraViewModel::exportCurrentProfileJson) }
 
                 val importCubeLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenDocument()
-                ) { uri ->
-                    uri?.let {
-                        val name = it.lastPathSegment?.substringAfterLast('/') ?: "custom_lut.cube"
-                        cameraViewModel.importCubeLut(it, name)
-                    }
-                }
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris -> if (uris.isNotEmpty()) cameraViewModel.importCubeLutBatch(uris) }
+
+                val importSoocLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris -> if (uris.isNotEmpty()) cameraViewModel.importSoocRecipesBatch(uris) }
+
+                val exportSoocLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json")
+                ) { uri -> uri?.let(cameraViewModel::exportCurrentSoocRecipe) }
 
                 val exportBackupLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
@@ -205,7 +208,7 @@ class MainActivity : ComponentActivity() {
                                         cameraViewModel.toggleConfigSheet(false)
                                         cameraViewModel.toggleLibPatcherSheet(true)
                                     },
-                                    onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain")) },
+                                    onImportJson = { importJsonLauncher.launch(arrayOf("*/*")) },
                                     onExportJson = { exportJsonLauncher.launch("lumina_config_${activeProfile.id}.json") },
                                     onWatermarkStyleChange = cameraViewModel::setWatermarkStyle,
                                     onCustomDeviceLabelChange = cameraViewModel::setCustomDeviceLabel,
@@ -243,6 +246,8 @@ class MainActivity : ComponentActivity() {
                                     onIntensityChange = cameraViewModel::updateSoocIntensity,
                                     onParamsChange = cameraViewModel::updateSoocParams,
                                     onSaveRecipe = cameraViewModel::saveCustomSoocRecipe,
+                                    onImportRecipes = { importSoocLauncher.launch(arrayOf("application/json", "text/plain")) },
+                                    onExportRecipe = { exportSoocLauncher.launch("lumina_sooc_${uiState.settings.activeSoocId}.json") },
                                     onResetToOriginal = cameraViewModel::resetSoocToOriginal,
                                     onDismiss = { cameraViewModel.toggleSoocSheet(false) }
                                 )

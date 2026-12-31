@@ -170,6 +170,14 @@ fun GalleryViewerScreen(
         }
     }
 
+    val importSoocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) viewModel.importSoocRecipesBatch(uris) }
+
+    val exportSoocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportCurrentSoocRecipe) }
+
     LaunchedEffect(Unit) {
         viewModel.refreshGallery()
     }
@@ -559,6 +567,8 @@ fun GalleryViewerScreen(
                 onIntensityChange = viewModel::updateSoocIntensity,
                 onParamsChange = viewModel::updateSoocParams,
                 onSaveRecipe = viewModel::saveCustomSoocRecipe,
+                onImportRecipes = { importSoocLauncher.launch(arrayOf("application/json", "text/plain")) },
+                onExportRecipe = { exportSoocLauncher.launch("lumina_sooc_${state.settings.activeSoocId}.json") },
                 onResetToOriginal = viewModel::resetSoocToOriginal,
                 onApplyToGalleryPhoto = {
                     showSoocSheet = false

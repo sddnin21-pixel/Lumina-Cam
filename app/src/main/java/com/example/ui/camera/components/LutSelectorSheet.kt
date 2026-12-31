@@ -114,7 +114,13 @@ fun LutSelectorSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Hỗ trợ nhấn giữ để chọn nhiều tệp .cube và .json cùng lúc",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
 
             if (activeLutId != BuiltInLuts.ID_NONE) {
                 Row(

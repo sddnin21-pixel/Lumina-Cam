@@ -256,7 +256,9 @@ data class SoocPreset(
         fun fromJsonString(raw: String): Result<SoocPreset> = runCatching {
             val obj = JSONObject(raw)
             val name = obj.optString("name").trim().ifBlank { "Custom Recipe" }
-            val id = obj.optString("id").trim().ifBlank { "recipe_${System.currentTimeMillis()}" }
+            val id = obj.optString("id").trim().ifBlank {
+                "recipe_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+            }
             val shortCode = obj.optString("shortCode").trim().ifBlank { name.take(4).uppercase() }
             val cat = runCatching { SoocCategory.valueOf(obj.optString("category")) }.getOrDefault(SoocCategory.FILM)
             SoocPreset(
