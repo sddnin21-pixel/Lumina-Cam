@@ -97,6 +97,7 @@ class CameraManager(private val context: Context) {
 
     private data class CachedVideoCaps(
         val hasAnyEncoderProfile: Boolean,
+        val supportedQualities: List<Quality> = emptyList(),
         val supports480p: Boolean = false,
         val supports720p: Boolean = false,
         val supports1080p: Boolean = false,
@@ -446,12 +447,7 @@ class CameraManager(private val context: Context) {
                         VideoQualityOption.UHD_4K -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
                     }
                     val preferredQuality = orderedQualities.first()
-                    val videoCapsForCheck = baseCameraInfo?.let {
-                        runCatching { Recorder.getVideoCapabilities(it) }.getOrNull()
-                    }
-                    val availQualities = runCatching {
-                        videoCapsForCheck?.getSupportedQualities(androidx.camera.core.DynamicRange.SDR).orEmpty()
-                    }.getOrDefault(emptyList())
+                    val availQualities = cachedVideoCaps.supportedQualities
                     val fallbackAnchor = when (settings.videoQuality) {
                         VideoQualityOption.SD_480P -> Quality.SD
                         VideoQualityOption.HD_720P -> Quality.HD
@@ -627,7 +623,7 @@ class CameraManager(private val context: Context) {
 
             val analyzer = QrAndFrameAnalyzer(
                 context = context,
-                isQrEnabled = { mode == CameraMode.PHOTO },
+                isQrEnabled = { mode == CameraMode.PHOTO && settings.enableQrScan },
                 isPaused = isQrPaused,
                 isFrontCamera = { isFrontCamera },
                 aspectRatioProvider = { settings.aspectRatio },
@@ -953,11 +949,14 @@ class CameraManager(private val context: Context) {
             val supports1080p = supportedQualities.contains(Quality.FHD)
             val supports4k = supportedQualities.contains(Quality.UHD)
             val supports2k = detectSupports2k(cameraId) || supports4k
-            val supportsHlg10Bit = runCatching {
-                videoCaps?.supportedDynamicRanges?.contains(androidx.camera.core.DynamicRange.HLG_10_BIT) == true
-            }.getOrDefault(false)
+            val supportsHlg10Bit = if (supportedQualities.isNotEmpty()) {
+                runCatching {
+                    videoCaps?.supportedDynamicRanges?.contains(androidx.camera.core.DynamicRange.HLG_10_BIT) == true
+                }.getOrDefault(false)
+            } else false
             CachedVideoCaps(
                 hasAnyEncoderProfile = supportedQualities.isNotEmpty(),
+                supportedQualities = supportedQualities,
                 supports480p = supports480p,
                 supports720p = supports720p,
                 supports1080p = supports1080p,
@@ -972,17 +971,7 @@ class CameraManager(private val context: Context) {
 
     @Suppress("DEPRECATION")
     private fun detectSupports2k(cameraId: String): Boolean {
-        val intId = cameraId.toIntOrNull()
-        val hasProfile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val p2k = runCatching { CamcorderProfile.getAll(cameraId, CamcorderProfile.QUALITY_2K) }.getOrNull()
-            val pqhd = runCatching { CamcorderProfile.getAll(cameraId, CamcorderProfile.QUALITY_QHD) }.getOrNull()
-            (p2k?.videoProfiles?.isNotEmpty() == true) || (pqhd?.videoProfiles?.isNotEmpty() == true)
-        } else if (intId != null) {
-            runCatching { CamcorderProfile.hasProfile(intId, CamcorderProfile.QUALITY_QHD) }.getOrDefault(false)
-        } else false
-        if (hasProfile) return true
-
-        return runCatching {
+        val hasOutputSize2k = runCatching {
             val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
             val chars = camMgr?.getCameraCharacteristics(cameraId) ?: return false
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return false
@@ -992,10 +981,30 @@ class CameraManager(private val context: Context) {
                 longSide >= 2000 && shortSide >= 1080 && shortSide <= 1600
             } == true
         }.getOrDefault(false)
+        if (hasOutputSize2k) return true
+
+        val intId = cameraId.toIntOrNull() ?: return false
+        val probeQualities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            intArrayOf(CamcorderProfile.QUALITY_2K, CamcorderProfile.QUALITY_QHD)
+        } else {
+            intArrayOf(CamcorderProfile.QUALITY_QHD)
+        }
+        for (q in probeQualities) {
+            val exists = runCatching { CamcorderProfile.hasProfile(intId, q) }.getOrDefault(false)
+            if (!exists) continue
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val p = runCatching { CamcorderProfile.getAll(cameraId, q) }.getOrNull()
+                if (p?.videoProfiles?.isNotEmpty() == true) return true
+            } else {
+                return true
+            }
+        }
+        return false
     }
 
     @Suppress("DEPRECATION")
     private fun hasAnyEncoderProfile(cameraId: String): Boolean {
+        val intId = cameraId.toIntOrNull() ?: return false
         val qualities = intArrayOf(
             CamcorderProfile.QUALITY_HIGH,
             CamcorderProfile.QUALITY_LOW,
@@ -1007,18 +1016,15 @@ class CameraManager(private val context: Context) {
             CamcorderProfile.QUALITY_QVGA,
             CamcorderProfile.QUALITY_QCIF
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            for (q in qualities) {
+        for (q in qualities) {
+            val exists = runCatching { CamcorderProfile.hasProfile(intId, q) }.getOrDefault(false)
+            if (!exists) continue
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val profiles = runCatching { CamcorderProfile.getAll(cameraId, q) }.getOrNull()
                 if (profiles != null && profiles.videoProfiles.isNotEmpty()) {
                     return true
                 }
-            }
-            return false
-        }
-        val intId = cameraId.toIntOrNull() ?: return false
-        for (q in qualities) {
-            if (runCatching { CamcorderProfile.hasProfile(intId, q) }.getOrDefault(false)) {
+            } else {
                 return true
             }
         }

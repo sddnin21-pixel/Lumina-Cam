@@ -12,9 +12,6 @@ import androidx.camera.core.ImageProxy
 import com.example.data.model.AnamorphicFactor
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.QrDetectionState
-import com.google.android.gms.common.moduleinstall.ModuleInstall
-import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
-import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -22,7 +19,6 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -41,8 +37,6 @@ class QrAndFrameAnalyzer(
     private val onQrDetected: (QrDetectionState?) -> Unit
 ) : ImageAnalysis.Analyzer {
 
-    private val appContext = context.applicationContext
-
     data class CachedYuvFrame(
         val nv21: ByteArray,
         val width: Int,
@@ -55,9 +49,6 @@ class QrAndFrameAnalyzer(
     @Volatile
     private var scannerInstance: BarcodeScanner? = null
     private val isClosed = AtomicBoolean(false)
-    private val moduleReady = AtomicBoolean(false)
-    private val moduleInstallAttempted = AtomicBoolean(false)
-    private val moduleRetryAfterMs = AtomicLong(0L)
 
     private val isBusyScanning = AtomicBoolean(false)
     private val latestFrame = AtomicReference<CachedYuvFrame?>(null)
@@ -73,53 +64,6 @@ class QrAndFrameAnalyzer(
                 .build()
             return BarcodeScanning.getClient(options).also { scannerInstance = it }
         }
-    }
-
-    private fun ensureBarcodeModuleReady(now: Long): Boolean {
-        if (moduleReady.get()) return true
-        if (now < moduleRetryAfterMs.get()) return false
-        if (!moduleInstallAttempted.compareAndSet(false, true)) return false
-
-        moduleRetryAfterMs.set(now + MODULE_RETRY_BACKOFF_MS)
-        runCatching {
-            val client = getOrCreateScanner()
-            val moduleInstall = ModuleInstall.getClient(appContext)
-            moduleInstall.areModulesAvailable(client)
-                .addOnSuccessListener { response ->
-                    if (isClosed.get()) return@addOnSuccessListener
-                    if (response.areModulesAvailable()) {
-                        moduleReady.set(true)
-                        moduleRetryAfterMs.set(0L)
-                    } else {
-                        val request = ModuleInstallRequest.newBuilder()
-                            .addApi(client)
-                            .build()
-                        moduleInstall.installModules(request)
-                            .addOnSuccessListener { installResp ->
-                                if (!isClosed.get() && installResp.areModulesAlreadyInstalled()) {
-                                    moduleReady.set(true)
-                                    moduleRetryAfterMs.set(0L)
-                                } else {
-                                    moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
-                                    moduleInstallAttempted.set(false)
-                                }
-                            }
-                            .addOnFailureListener {
-                                moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
-                                moduleInstallAttempted.set(false)
-                            }
-                    }
-                }
-                .addOnFailureListener {
-                    // Fallback: allow a throttled process() attempt later on environments without ModuleInstall.
-                    moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
-                    moduleInstallAttempted.set(false)
-                }
-        }.onFailure {
-            moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
-            moduleInstallAttempted.set(false)
-        }
-        return false
     }
 
     /**
@@ -163,11 +107,6 @@ class QrAndFrameAnalyzer(
         }
 
         if (!isQrEnabled() || isPaused() || isClosed.get()) {
-            imageProxy.close()
-            return
-        }
-
-        if (!ensureBarcodeModuleReady(now)) {
             imageProxy.close()
             return
         }
@@ -222,14 +161,7 @@ class QrAndFrameAnalyzer(
                     }
                 }
                 .addOnFailureListener { error ->
-                    val isModuleDownloading = error is MlKitException &&
-                        (error.errorCode == MlKitException.UNAVAILABLE ||
-                            error.message?.contains("barcode module", ignoreCase = true) == true)
-                    if (isModuleDownloading) {
-                        moduleReady.set(false)
-                        moduleRetryAfterMs.set(System.currentTimeMillis() + MODULE_RETRY_BACKOFF_MS)
-                        moduleInstallAttempted.set(false)
-                    }
+                    AppCrashLogger.logError("QrAndFrameAnalyzer", "QR scan failure", error)
                 }
                 .addOnCompleteListener {
                     isBusyScanning.set(false)
@@ -250,7 +182,6 @@ class QrAndFrameAnalyzer(
     }
 
     companion object {
-        private const val MODULE_RETRY_BACKOFF_MS = 15_000L
         fun rotateAndMirrorBitmap(src: Bitmap, rotationDegrees: Int, mirror: Boolean): Bitmap {
             if (rotationDegrees == 0 && !mirror) return src
             val matrix = Matrix().apply {
